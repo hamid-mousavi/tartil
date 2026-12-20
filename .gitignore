@@ -1,0 +1,9 @@
+# Android/Gradle build output
+.gradle/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Temporary source audio; only compressed app assets belong in the repo
+app/src/main/assets/audio/*.source.mp3
