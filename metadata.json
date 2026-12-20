@@ -1,0 +1,8 @@
+{
+  "name": "ترتیل",
+  "description": "اپلیکیشن قرآن دسترس‌پذیر و آفلاین‌محور با هایلایت کلمه‌به‌کلمه و پخش در پس‌زمینه.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

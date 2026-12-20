@@ -1,25 +1,11 @@
-# قرآن — MVP آفلاین‌محور
+# ترتیل — اپلیکیشن قرآن دسترس‌پذیر و آفلاین‌محور (MVP)
 
-پیاده‌سازی پایه‌ی اندروید با Kotlin، Jetpack Compose و Media3؛ معماری ساده‌ی MVVM/Clean در پکیج `com.tartil.quran`.
+اپلیکیشن اندرویدی قرآن با **Kotlin + Jetpack Compose (Material 3 RTL) + Media3 (ExoPlayer + MediaSessionService + SimpleCache)** طراحی‌شده به‌طور ویژه برای کاربران کم‌سواد، بی‌سواد و سالمند.
 
-## ساختار
+## ویژگی‌های نسخه MVP
 
-```text
-app/src/main/
-├── AndroidManifest.xml
-├── assets/faqih.json             # تایمینگ‌ها؛ قابل جایگزینی با نسخه کامل
-├── java/com/tartil/quran/
-│   ├── data/TimingRepository.kt
-│   ├── playback/QuranPlayerController.kt
-│   ├── playback/QuranPlaybackService.kt
-│   ├── data/PlaybackPreferences.kt
-│   ├── ui/QuranApp.kt
-│   └── ui/MainActivity.kt
-└── res/values/styles.xml
-```
-
-## اجرا
-
-پروژه‌ی Android Studio را باز و با Gradle Sync همگام کنید؛ سپس اپ را روی Android 8+ اجرا کنید. برای آماده‌سازی صوت سوره‌های ۱ و ۲، در محیطی با دسترسی به CDN و FFmpeg دارای `libopus` اجرا کنید: `python3 tools/prepare_faqih_audio.py`. خروجی `{SSS}.opus` تک‌کاناله با بیت‌ریت ۲۴ کیلوبیت‌برثانیه در `app/src/main/assets/audio/` قرار می‌گیرد. فایل‌های موقت MP3 پس از تبدیل حذف می‌شوند. داده کامل تایمینگ را جداگانه در `app/src/main/assets/faqih.json` قرار دهید؛ اسکریپت تایمینگ را از روی صوت حدس نمی‌زند. متن نمونه‌ی سوره‌ها در این MVP فقط نمایشی است و جایگزین داده معتبر قرآن نیست.
-
-کنترل پخش به `MediaSessionService` متصل است، موقعیت پخش با Preferences DataStore ذخیره می‌شود و تایمینگ از فایل JSON خوانده می‌شود. قالب segment همان `[wordStartIndex, wordEndIndex, startMs, endMs]` است.
+- **صفحه پخش یک‌لمسی**: دکمه بسیار بزرگ پخش/توقف با ادامه خودکار از آخرین موقعیت ذخیره‌شده (`DataStore Preferences`)، دکمه‌های بزرگ سوره قبلی/بعدی و اسلایدر ضخیم.
+- **قاری پیش‌فرض آفلاین و قاریان آنلاین**: قاری پیش‌فرض **شیخ محمد الفقیه** با نشان «آفلاین» (پشتیبانی از `assets/audio/{SSS}.opus` یا استریم کش‌شده از CDN) به همراه قاریان آنلاین با کش خودکار `SimpleCache`.
+- **قرائت و هایلایت کلمه‌به‌کلمه**: نمایش درشت متن عربی با فونت عثمانی (`Amiri`)، هایلایت کپسولی پرکنتراست با به‌روزرسانی هر ۴۰ میلی‌ثانیه، جست‌وجوی باینری روی `faqih.json` (یا `faqih.json.gz`)، اسکرول خودکار و قابلیت **Tap-to-Seek**.
+- **مدیریت بدون خطای فنی حالت آفلاین**: در صورت قطع اینترنت هنگام انتخاب قاری آنلاین، نمایش آیکون واضح عدم اتصال و دکمه بزرگ بازگشت به قاری آفلاین (الفقیه).
+- **پخش در پس‌زمینه**: پیاده‌سازی `MediaSessionService` برای تداوم پخش هنگام خاموش شدن صفحه یا خروج از برنامه.

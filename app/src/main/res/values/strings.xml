@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">ترتیل</string>
+    <string name="tab_player">پخش</string>
+    <string name="tab_reading">قرائت</string>
+    <string name="tab_surahs">سوره‌ها</string>
+    <string name="play_cd">پخش</string>
+    <string name="pause_cd">توقف</string>
+    <string name="prev_surah">سوره قبلی</string>
+    <string name="next_surah">سوره بعدی</string>
+    <string name="offline_badge">آفلاین</string>
+    <string name="online_badge">آنلاین</string>
+    <string name="offline_no_internet_title">اتصال اینترنت برقرار نیست</string>
+    <string name="offline_switch_to_faqih">بازگشت به قاری آفلاین (الفقیه)</string>
+    <string name="bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</string>
+</resources>
