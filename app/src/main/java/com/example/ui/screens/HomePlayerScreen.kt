@@ -38,6 +38,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,11 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ReciterInfo
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.OfflineBadgeBg
 import com.example.ui.theme.OfflineBadgeContent
 import com.example.ui.theme.OnlineBadgeBg
 import com.example.ui.theme.OnlineBadgeContent
+import com.example.ui.theme.ScheherazadeQuranFontFamily
 import com.example.viewmodel.QuranUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -80,6 +81,7 @@ fun HomePlayerScreen(
     onSeekTo: (Long) -> Unit,
     onSelectReciter: (ReciterInfo) -> Unit,
     onDownloadCurrentSurah: () -> Unit,
+    onDownloadCurrentSurahForReciter: (ReciterInfo) -> Unit,
     onRemoveCurrentSurahDownload: () -> Unit,
     onOpenReadingScreen: () -> Unit,
     onCyclePlaybackSpeed: () -> Unit,
@@ -122,9 +124,9 @@ fun HomePlayerScreen(
                     ) {
                         Text(
                             text = state.currentSurah.arabicName,
-                            fontFamily = AmiriQuranFontFamily,
-                            fontSize = 40.sp,
-                            lineHeight = 64.sp,
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = 42.sp,
+                            lineHeight = 68.sp,
                             color = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.Center
                         )
@@ -330,7 +332,7 @@ fun HomePlayerScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Phase 3: 1-Tap Playback Speed & High-Contrast Theme Mode chips
+                        // 1-Tap Playback Speed & High-Contrast Theme Mode chips
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -388,11 +390,10 @@ fun HomePlayerScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Phase 2: One-Tap Offline Download for Current Surah
+                        // Hide download button completely when the current Surah is already offline-ready
                         when {
                             state.currentSurahDownloadProgress != null -> {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = MaterialTheme.shapes.large,
@@ -418,38 +419,85 @@ fun HomePlayerScreen(
                                     }
                                 }
                             }
-                            state.isCurrentSurahOfflineReady -> {
-                                OutlinedButton(
-                                    onClick = onRemoveCurrentSurahDownload,
+                            state.isCurrentSurahBundled -> {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(54.dp)
-                                        .testTag("remove_current_download_button"),
+                                        .testTag("current_surah_bundled_badge"),
                                     shape = MaterialTheme.shapes.large,
-                                    border = BorderStroke(1.5.dp, OfflineBadgeBg)
+                                    color = OfflineBadgeBg.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, OfflineBadgeBg.copy(alpha = 0.55f))
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = null,
-                                        tint = OfflineBadgeBg,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = stringResource(R.string.offline_ready_badge),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = OfflineBadgeBg
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = stringResource(R.string.remove_download),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.OfflinePin,
+                                            contentDescription = null,
+                                            tint = OfflineBadgeBg,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.bundled_offline_badge),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = OfflineBadgeBg
+                                        )
+                                    }
+                                }
+                            }
+                            state.isCurrentSurahDownloaded -> {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("current_surah_downloaded_badge"),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = OfflineBadgeBg.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, OfflineBadgeBg.copy(alpha = 0.55f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.OfflinePin,
+                                                contentDescription = null,
+                                                tint = OfflineBadgeBg,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = stringResource(R.string.downloaded_offline_badge),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = OfflineBadgeBg
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = onRemoveCurrentSurahDownload,
+                                            modifier = Modifier.testTag("remove_current_download_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = stringResource(R.string.remove_download),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             else -> {
+                                Spacer(modifier = Modifier.height(10.dp))
                                 OutlinedButton(
                                     onClick = onDownloadCurrentSurah,
                                     modifier = Modifier
@@ -477,7 +525,7 @@ fun HomePlayerScreen(
 
             item(key = "reciter_section_title") {
                 Text(
-                    text = "انتخاب قاری",
+                    text = "انتخاب قاری و دانلود آفلاین",
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
@@ -488,16 +536,23 @@ fun HomePlayerScreen(
                 key = { it.id }
             ) { reciter ->
                 val isSelected = reciter.id == state.selectedReciter.id
+                val offlineCount = state.offlineReadyCountByReciterId[reciter.id] ?: 0
+                val isCurrentReady = reciter.id in state.currentSurahDownloadedByReciterId
+                val reciterDownloadProgress = state.currentSurahProgressByReciterId[reciter.id]
                 ReciterSelectionCard(
                     reciter = reciter,
                     isSelected = isSelected,
-                    onClick = { onSelectReciter(reciter) }
+                    offlineSurahCount = offlineCount,
+                    isCurrentSurahReady = isCurrentReady,
+                    currentSurahProgress = reciterDownloadProgress,
+                    onClick = { onSelectReciter(reciter) },
+                    onDownloadCurrentForReciter = { onDownloadCurrentSurahForReciter(reciter) }
                 )
             }
 
             item(key = "home_sources_footer") {
                 Text(
-                    text = "منابع: صوت از mp3quran.net و QuranicAudio • متن عثمانی از AlQuran Cloud • زمان‌بندی از Quran.com",
+                    text = "منابع: صوت از mp3quran.net و QuranicAudio • متن عثمانی از AlQuran Cloud • زمان‌بندی از Quran.com • فونت Scheherazade New",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -518,7 +573,11 @@ fun HomePlayerScreen(
 private fun ReciterSelectionCard(
     reciter: ReciterInfo,
     isSelected: Boolean,
-    onClick: () -> Unit
+    offlineSurahCount: Int,
+    isCurrentSurahReady: Boolean,
+    currentSurahProgress: Float?,
+    onClick: () -> Unit,
+    onDownloadCurrentForReciter: () -> Unit
 ) {
     Surface(
         onClick = onClick,
@@ -543,7 +602,7 @@ private fun ReciterSelectionCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -590,20 +649,64 @@ private fun ReciterSelectionCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = reciter.subtitle,
+                    text = "${reciter.subtitle} • $offlineSurahCount سوره آفلاین",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            if (isSelected) {
-                Spacer(modifier = Modifier.width(10.dp))
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = "قاری انتخاب‌شده",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(30.dp)
-                )
+            Spacer(modifier = Modifier.width(6.dp))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when {
+                    currentSurahProgress != null -> {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                progress = { currentSurahProgress },
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 3.dp
+                            )
+                        }
+                    }
+                    !isCurrentSurahReady -> {
+                        IconButton(
+                            onClick = onDownloadCurrentForReciter,
+                            modifier = Modifier.testTag("download_current_for_${reciter.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadForOffline,
+                                contentDescription = "${stringResource(R.string.download_for_reciter)} ${reciter.displayName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    isCurrentSurahReady && !isSelected -> {
+                        Box(
+                            modifier = Modifier.size(48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflinePin,
+                                contentDescription = stringResource(R.string.offline_ready_badge),
+                                tint = OfflineBadgeBg,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "قاری انتخاب‌شده",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
             }
         }
     }

@@ -59,7 +59,7 @@ import com.example.ui.theme.ActiveWordPillBgDark
 import com.example.ui.theme.ActiveWordPillBgLight
 import com.example.ui.theme.ActiveWordPillTextDark
 import com.example.ui.theme.ActiveWordPillTextLight
-import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.ui.theme.ScheherazadeQuranFontFamily
 import com.example.viewmodel.QuranUiState
 
 @Composable
@@ -224,9 +224,9 @@ fun ReadingHighlightScreen(
                         ) {
                             Text(
                                 text = surah.arabicName,
-                                fontFamily = AmiriQuranFontFamily,
-                                fontSize = 34.sp,
-                                lineHeight = 56.sp,
+                                fontFamily = ScheherazadeQuranFontFamily,
+                                fontSize = 36.sp,
+                                lineHeight = 60.sp,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
@@ -242,9 +242,9 @@ fun ReadingHighlightScreen(
                     item(key = "bismillah_reading_header") {
                         Text(
                             text = stringResource(R.string.bismillah),
-                            fontFamily = AmiriQuranFontFamily,
-                            fontSize = (state.arabicFontSizeSp - 1f).coerceAtLeast(24f).sp,
-                            lineHeight = (state.arabicFontSizeSp * 1.9f).sp,
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = (state.arabicFontSizeSp + 1f).coerceAtLeast(26f).sp,
+                            lineHeight = (state.arabicFontSizeSp * 2.0f).sp,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -423,9 +423,9 @@ private fun VerseHighlightCard(
                     ) {
                         Text(
                             text = word,
-                            fontFamily = AmiriQuranFontFamily,
-                            fontSize = fontSizeSp.sp,
-                            lineHeight = (fontSizeSp * 1.95f).sp,
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = (fontSizeSp + 2f).sp,
+                            lineHeight = ((fontSizeSp + 2f) * 1.9f).sp,
                             color = if (isWordActive) pillText else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
@@ -447,8 +447,8 @@ private fun VerseHighlightCard(
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = toArabicIndicDigits(verse.verseNumber),
-                            fontFamily = AmiriQuranFontFamily,
-                            fontSize = 18.sp,
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isVerseActive || isVerseRepeated) {
                                 MaterialTheme.colorScheme.onPrimary

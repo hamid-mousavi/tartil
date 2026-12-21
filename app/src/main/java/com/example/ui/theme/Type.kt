@@ -8,12 +8,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
-val AmiriFontFamily = FontFamily(
-    Font(R.font.amiri, FontWeight.Normal)
-)
-
-val AmiriQuranFontFamily = FontFamily(
-    Font(R.font.amiri_quran, FontWeight.Normal)
+val ScheherazadeQuranFontFamily = FontFamily(
+    Font(R.font.scheherazade_new, FontWeight.Normal)
 )
 
 val VazirmatnFontFamily = FontFamily(

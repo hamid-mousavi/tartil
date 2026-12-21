@@ -39,8 +39,15 @@ data class QuranUiState(
     val hasWordTimingForCurrentSurah: Boolean = false,
     val isOfflineErrorVisible: Boolean = false,
     val timingLoaded: Boolean = false,
+    val bundledSurahIds: Set<Int> = emptySet(),
     val downloadedSurahIds: Set<Int> = emptySet(),
+    val offlineReadySurahIds: Set<Int> = emptySet(),
     val downloadProgressBySurahId: Map<Int, Float> = emptyMap(),
+    val offlineReadyCountByReciterId: Map<String, Int> = emptyMap(),
+    val currentSurahDownloadedByReciterId: Set<String> = emptySet(),
+    val currentSurahProgressByReciterId: Map<String, Float> = emptyMap(),
+    val isCurrentSurahBundled: Boolean = false,
+    val isCurrentSurahDownloaded: Boolean = false,
     val isCurrentSurahOfflineReady: Boolean = false,
     val currentSurahDownloadProgress: Float? = null,
     val arabicFontSizeSp: Float = 31f,
@@ -151,16 +158,40 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        val downloadedIds = mutableSetOf<Int>()
+        val bundledIdsForAll = playerController.getBundledOfflineSurahIds()
+        val bundledForCurrent = if (reciter.isOfflinePrimary) bundledIdsForAll else emptySet()
+        val downloadedForCurrent = mutableSetOf<Int>()
         val progressBySurah = mutableMapOf<Int, Float>()
         for (s in sel.surahs) {
             val key = reciter.downloadKey(s.id)
-            val hasBundled = reciter.isOfflinePrimary && playerController.hasOfflineOpusAsset(s.id)
-            if (hasBundled || key in dl.downloadedKeys) {
-                downloadedIds.add(s.id)
+            if (key in dl.downloadedKeys) {
+                downloadedForCurrent.add(s.id)
             }
             dl.progressMap[key]?.let { pct ->
                 progressBySurah[s.id] = pct
+            }
+        }
+        val offlineReadyForCurrent = bundledForCurrent + downloadedForCurrent
+
+        val offlineCountByReciter = mutableMapOf<String, Int>()
+        val currentSurahReadyReciters = mutableSetOf<String>()
+        val currentSurahProgressReciters = mutableMapOf<String, Float>()
+        for (r in ReciterCatalog.reciters) {
+            val baseBundled = if (r.isOfflinePrimary) bundledIdsForAll else emptySet()
+            var count = baseBundled.size
+            for (s in sel.surahs) {
+                if (s.id !in baseBundled && r.downloadKey(s.id) in dl.downloadedKeys) {
+                    count++
+                }
+            }
+            offlineCountByReciter[r.id] = count
+
+            val curKey = r.downloadKey(surah.id)
+            if (surah.id in baseBundled || curKey in dl.downloadedKeys) {
+                currentSurahReadyReciters.add(r.id)
+            }
+            dl.progressMap[curKey]?.let { pct ->
+                currentSurahProgressReciters[r.id] = pct
             }
         }
 
@@ -183,9 +214,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             hasWordTimingForCurrentSurah = supportsHighlight,
             isOfflineErrorVisible = sel.player.isOfflineConnectionError || dl.failedKey != null,
             timingLoaded = sel.corpusReady,
-            downloadedSurahIds = downloadedIds,
+            bundledSurahIds = bundledForCurrent,
+            downloadedSurahIds = downloadedForCurrent,
+            offlineReadySurahIds = offlineReadyForCurrent,
             downloadProgressBySurahId = progressBySurah,
-            isCurrentSurahOfflineReady = surah.id in downloadedIds,
+            offlineReadyCountByReciterId = offlineCountByReciter,
+            currentSurahDownloadedByReciterId = currentSurahReadyReciters,
+            currentSurahProgressByReciterId = currentSurahProgressReciters,
+            isCurrentSurahBundled = surah.id in bundledForCurrent,
+            isCurrentSurahDownloaded = surah.id in downloadedForCurrent,
+            isCurrentSurahOfflineReady = surah.id in offlineReadyForCurrent,
             currentSurahDownloadProgress = progressBySurah[surah.id],
             arabicFontSizeSp = prefs.accessPrefs.arabicFontSizeSp,
             playbackSpeed = prefs.accessPrefs.playbackSpeed,
@@ -342,12 +380,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { resumeDataStore.saveThemeMode(next) }
     }
 
-    fun onSelectReciter(reciter: ReciterInfo) {
+    fun onSelectReciter(reciter: ReciterInfo, autoPlay: Boolean = true) {
         val surahId = uiState.value.currentSurah.id
         val currentPos = uiState.value.currentPositionMs
         ensureTimingLoaded(reciter.id)
 
-        if (!reciter.isOfflinePrimary) {
+        val isReadyOffline = surahId in (if (reciter.isOfflinePrimary) playerController.getBundledOfflineSurahIds() else emptySet()) ||
+            reciter.downloadKey(surahId) in downloadTracker.downloadedKeys.value
+
+        if (autoPlay && !reciter.isOfflinePrimary && !isReadyOffline) {
             val cdnUrl = reciter.buildCdnUrl(surahId)
             val isCached = QuranCacheProvider.isUrlCached(getApplication(), cdnUrl)
             if (!isCached && !playerController.isNetworkAvailable()) {
@@ -371,13 +412,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             surahId = surahId,
             reciterId = reciter.id,
             startPositionMs = currentPos,
-            autoPlay = true
+            autoPlay = autoPlay
         )
     }
 
-    fun onDownloadSurah(surahId: Int) {
+    fun onDownloadSurah(surahId: Int, reciter: ReciterInfo = uiState.value.selectedReciter) {
         val state = uiState.value
-        val reciter = state.selectedReciter
+        val isBundled = reciter.isOfflinePrimary && playerController.hasOfflineOpusAsset(surahId)
+        val isAlreadyDownloaded = reciter.downloadKey(surahId) in downloadTracker.downloadedKeys.value
+        if (isBundled || isAlreadyDownloaded) return
+
         val surah = QuranTextCatalog.getSurahById(surahId)
         if (!playerController.isNetworkAvailable()) {
             playerController.loadSurah(
@@ -394,6 +438,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     fun onDownloadShortSurahsBatch() {
         val state = uiState.value
         val reciter = state.selectedReciter
+        val pendingIds = (93..114).filter { id ->
+            id !in state.offlineReadySurahIds && id !in state.downloadProgressBySurahId
+        }
+        if (pendingIds.isEmpty()) return
+
         if (!playerController.isNetworkAvailable()) {
             playerController.loadSurah(
                 surahId = state.currentSurah.id,
@@ -403,15 +452,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             )
             return
         }
-        for (id in 93..114) {
-            if (id !in state.downloadedSurahIds && id !in state.downloadProgressBySurahId) {
-                downloadTracker.startDownload(reciter, QuranTextCatalog.getSurahById(id))
-            }
+        for (id in pendingIds) {
+            downloadTracker.startDownload(reciter, QuranTextCatalog.getSurahById(id))
         }
     }
 
-    fun onRemoveSurahDownload(surahId: Int) {
-        val reciter = uiState.value.selectedReciter
+    fun onRemoveSurahDownload(surahId: Int, reciter: ReciterInfo = uiState.value.selectedReciter) {
+        val isBundled = reciter.isOfflinePrimary && playerController.hasOfflineOpusAsset(surahId)
+        if (isBundled) return
         val surah = QuranTextCatalog.getSurahById(surahId)
         downloadTracker.removeDownload(reciter, surah)
     }

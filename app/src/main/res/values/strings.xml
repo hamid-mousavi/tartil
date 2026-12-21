@@ -28,4 +28,7 @@
     <string name="batch_download_short_surahs">دانلود سوره‌های کوتاه (۹۳ تا ۱۱۴)</string>
     <string name="short_surahs_offline_ready">همه سوره‌های کوتاه آماده آفلاین هستند</string>
     <string name="short_surahs_downloading">در حال دانلود سوره‌های کوتاه…</string>
+    <string name="bundled_offline_badge">موجود به‌صورت آفلاین درون برنامه</string>
+    <string name="downloaded_offline_badge">دانلود شده برای پخش آفلاین</string>
+    <string name="download_for_reciter">دانلود این سوره</string>
 </resources>

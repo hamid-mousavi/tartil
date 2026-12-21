@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,25 +44,31 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.ReciterInfo
 import com.example.data.SurahInfo
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.OfflineBadgeBg
-import com.example.ui.theme.OfflineBadgeContent
+import com.example.ui.theme.ScheherazadeQuranFontFamily
 
 @Composable
 fun SurahListScreen(
     surahs: List<SurahInfo>,
     quickAccessSurahs: List<SurahInfo>,
+    reciters: List<ReciterInfo>,
+    selectedReciter: ReciterInfo,
+    offlineReadyCountByReciterId: Map<String, Int>,
     currentSurahId: Int,
+    bundledSurahIds: Set<Int>,
     downloadedSurahIds: Set<Int>,
     downloadProgressBySurahId: Map<Int, Float>,
+    onSelectReciter: (ReciterInfo) -> Unit,
     onSelectSurah: (Int) -> Unit,
     onDownloadSurah: (Int) -> Unit,
     onRemoveSurahDownload: (Int) -> Unit,
     onDownloadShortSurahsBatch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val allShortDownloaded = (93..114).all { it in downloadedSurahIds }
+    val offlineReadyIds = bundledSurahIds + downloadedSurahIds
+    val allShortReady = (93..114).all { it in offlineReadyIds }
     val anyShortDownloading = (93..114).any { it in downloadProgressBySurahId }
 
     Box(
@@ -91,6 +99,43 @@ fun SurahListScreen(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            // Quick reciter selector so users can easily download Surahs for Minshawi & Abdul Basit
+            item(key = "surah_list_reciter_bar") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp)
+                ) {
+                    items(items = reciters, key = { "chip_${it.id}" }) { reciter ->
+                        val selected = reciter.id == selectedReciter.id
+                        val readyCount = offlineReadyCountByReciterId[reciter.id] ?: 0
+                        val shortName = when (reciter.id) {
+                            "faqih" -> "الفقیه"
+                            "minshawi" -> "منشاوی"
+                            "abdulbasit" -> "عبدالباسط"
+                            else -> reciter.displayName
+                        }
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectReciter(reciter) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("surah_list_reciter_chip_${reciter.id}"),
+                            label = {
+                                Text(
+                                    text = "$shortName ($readyCount)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
                 }
             }
 
@@ -126,7 +171,7 @@ fun SurahListScreen(
                                 key = { "quick_${it.id}" }
                             ) { quickSurah ->
                                 val isSelected = quickSurah.id == currentSurahId
-                                val isDownloaded = quickSurah.id in downloadedSurahIds
+                                val isOfflineReady = quickSurah.id in offlineReadyIds
                                 Surface(
                                     onClick = { onSelectSurah(quickSurah.id) },
                                     modifier = Modifier
@@ -154,9 +199,9 @@ fun SurahListScreen(
                                     ) {
                                         Text(
                                             text = quickSurah.arabicName,
-                                            fontFamily = AmiriQuranFontFamily,
-                                            fontSize = 24.sp,
-                                            lineHeight = 40.sp,
+                                            fontFamily = ScheherazadeQuranFontFamily,
+                                            fontSize = 26.sp,
+                                            lineHeight = 42.sp,
                                             color = MaterialTheme.colorScheme.primary,
                                             maxLines = 1
                                         )
@@ -164,7 +209,7 @@ fun SurahListScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            if (isDownloaded) {
+                                            if (isOfflineReady) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.OfflinePin,
                                                     contentDescription = null,
@@ -188,29 +233,23 @@ fun SurahListScreen(
                 }
             }
 
-            item(key = "batch_download_card") {
-                Button(
-                    onClick = onDownloadShortSurahsBatch,
-                    enabled = !allShortDownloaded && !anyShortDownloading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(58.dp)
-                        .testTag("batch_download_short_surahs_button"),
-                    shape = MaterialTheme.shapes.large,
-                    colors = if (allShortDownloaded) {
-                        ButtonDefaults.buttonColors(
-                            disabledContainerColor = OfflineBadgeBg.copy(alpha = 0.16f),
-                            disabledContentColor = OfflineBadgeBg
-                        )
-                    } else {
-                        ButtonDefaults.buttonColors(
+            // Only show batch download button when at least one short Surah (93..114) is not yet offline-ready
+            if (!allShortReady) {
+                item(key = "batch_download_card") {
+                    Button(
+                        onClick = onDownloadShortSurahsBatch,
+                        enabled = !anyShortDownloading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(58.dp)
+                            .testTag("batch_download_short_surahs_button"),
+                        shape = MaterialTheme.shapes.large,
+                        colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondaryContainer,
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                         )
-                    }
-                ) {
-                    when {
-                        anyShortDownloading -> {
+                    ) {
+                        if (anyShortDownloading) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.5.dp
@@ -221,21 +260,7 @@ fun SurahListScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                        }
-                        allShortDownloaded -> {
-                            Icon(
-                                imageVector = Icons.Rounded.OfflinePin,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.short_surahs_offline_ready),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        else -> {
+                        } else {
                             Icon(
                                 imageVector = Icons.Rounded.DownloadForOffline,
                                 contentDescription = null,
@@ -257,6 +282,7 @@ fun SurahListScreen(
                 key = { it.id }
             ) { surah ->
                 val isSelected = surah.id == currentSurahId
+                val isBundled = surah.id in bundledSurahIds
                 val isDownloaded = surah.id in downloadedSurahIds
                 val progress = downloadProgressBySurahId[surah.id]
 
@@ -331,9 +357,9 @@ fun SurahListScreen(
 
                         Text(
                             text = surah.arabicName,
-                            fontFamily = AmiriQuranFontFamily,
-                            fontSize = 28.sp,
-                            lineHeight = 44.sp,
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = 30.sp,
+                            lineHeight = 46.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
 
@@ -352,14 +378,31 @@ fun SurahListScreen(
                                     )
                                 }
                             }
+                            isBundled -> {
+                                // Bundled inside APK: static indicator only (no download or delete button)
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("bundled_surah_badge_${surah.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = stringResource(R.string.bundled_offline_badge),
+                                        tint = OfflineBadgeBg,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
                             isDownloaded -> {
+                                // User-downloaded copy: no download button; tap removes download to free space
                                 IconButton(
                                     onClick = { onRemoveSurahDownload(surah.id) },
                                     modifier = Modifier.testTag("remove_surah_dl_${surah.id}")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = stringResource(R.string.offline_ready_badge),
+                                        contentDescription = stringResource(R.string.downloaded_offline_badge),
                                         tint = OfflineBadgeBg,
                                         modifier = Modifier.size(28.dp)
                                     )

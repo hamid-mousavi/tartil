@@ -172,6 +172,9 @@ private fun AccessibleQuranMvpApp(
                         onDownloadCurrentSurah = {
                             viewModel.onDownloadSurah(state.currentSurah.id)
                         },
+                        onDownloadCurrentSurahForReciter = { reciter ->
+                            viewModel.onDownloadSurah(state.currentSurah.id, reciter)
+                        },
                         onRemoveCurrentSurahDownload = {
                             viewModel.onRemoveSurahDownload(state.currentSurah.id)
                         },
@@ -199,15 +202,22 @@ private fun AccessibleQuranMvpApp(
                     SurahListScreen(
                         surahs = state.surahs,
                         quickAccessSurahs = state.quickAccessSurahs,
+                        reciters = state.reciters,
+                        selectedReciter = state.selectedReciter,
+                        offlineReadyCountByReciterId = state.offlineReadyCountByReciterId,
                         currentSurahId = state.currentSurah.id,
+                        bundledSurahIds = state.bundledSurahIds,
                         downloadedSurahIds = state.downloadedSurahIds,
                         downloadProgressBySurahId = state.downloadProgressBySurahId,
+                        onSelectReciter = { reciter ->
+                            viewModel.onSelectReciter(reciter, autoPlay = false)
+                        },
                         onSelectSurah = { surahId ->
                             viewModel.onSelectSurah(surahId, autoPlay = true)
                             activeTab = MvpTab.READING
                         },
-                        onDownloadSurah = viewModel::onDownloadSurah,
-                        onRemoveSurahDownload = viewModel::onRemoveSurahDownload,
+                        onDownloadSurah = { surahId -> viewModel.onDownloadSurah(surahId) },
+                        onRemoveSurahDownload = { surahId -> viewModel.onRemoveSurahDownload(surahId) },
                         onDownloadShortSurahsBatch = viewModel::onDownloadShortSurahsBatch
                     )
                 }

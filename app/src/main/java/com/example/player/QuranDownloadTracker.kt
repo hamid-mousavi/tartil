@@ -64,6 +64,7 @@ class QuranDownloadTracker(context: Context) {
         _failedKey.value = null
         val key = reciter.downloadKey(surah.id)
         val url = reciter.buildCdnUrl(surah.id)
+        _downloadingProgress.value = _downloadingProgress.value + (key to 0f)
         val request = DownloadRequest.Builder(key, Uri.parse(url)).build()
         DownloadService.sendAddDownload(
             appContext,
@@ -122,12 +123,19 @@ class QuranDownloadTracker(context: Context) {
     private fun startProgressPolling() {
         if (progressPollJob?.isActive == true) return
         progressPollJob = scope.launch {
+            var emptyTicks = 0
             while (true) {
                 val current = downloadManager.currentDownloads
                 if (current.isEmpty()) {
-                    refreshIndex()
-                    break
+                    emptyTicks++
+                    if (emptyTicks >= 5) {
+                        refreshIndex()
+                        break
+                    }
+                    delay(300L)
+                    continue
                 }
+                emptyTicks = 0
                 val progressMap = mutableMapOf<String, Float>()
                 for (dl in current) {
                     progressMap[dl.request.id] = (dl.percentDownloaded / 100f).coerceIn(0f, 1f)

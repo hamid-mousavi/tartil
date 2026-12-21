@@ -57,6 +57,17 @@ class QuranPlayerController(context: Context) {
 
     private var pendingRequest: PendingPlaybackRequest? = null
 
+    private val cachedBundledSurahIds: Set<Int> by lazy {
+        val audioFiles = runCatching { appContext.assets.list("audio")?.toSet() }.getOrNull().orEmpty()
+        audioFiles.mapNotNull { fileName ->
+            if (fileName.endsWith(".opus", ignoreCase = true)) {
+                fileName.removeSuffix(".opus").toIntOrNull()
+            } else {
+                null
+            }
+        }.toSet()
+    }
+
     private val _state = MutableStateFlow(PlayerSnapshot())
     val state: StateFlow<PlayerSnapshot> = _state.asStateFlow()
 
@@ -145,11 +156,9 @@ class QuranPlayerController(context: Context) {
         )
     }
 
-    fun hasOfflineOpusAsset(surahId: Int): Boolean {
-        val padded = surahId.toString().padStart(3, '0')
-        val audioFiles = runCatching { appContext.assets.list("audio")?.toSet() }.getOrNull().orEmpty()
-        return "$padded.opus" in audioFiles
-    }
+    fun getBundledOfflineSurahIds(): Set<Int> = cachedBundledSurahIds
+
+    fun hasOfflineOpusAsset(surahId: Int): Boolean = surahId in cachedBundledSurahIds
 
     fun isNetworkAvailable(): Boolean {
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
