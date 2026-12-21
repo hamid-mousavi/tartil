@@ -4,6 +4,5 @@
 local.properties
 .idea/
 *.iml
-
+app/src/main/assets/audio/
 # Temporary source audio; only compressed app assets belong in the repo
-app/src/main/assets/audio/*.source.mp3
