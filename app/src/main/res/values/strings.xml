@@ -9,7 +9,23 @@
     <string name="next_surah">سوره بعدی</string>
     <string name="offline_badge">آفلاین</string>
     <string name="online_badge">آنلاین</string>
+    <string name="offline_ready_badge">آماده آفلاین</string>
+    <string name="download_offline">دانلود برای پخش آفلاین</string>
+    <string name="downloading_progress">در حال دانلود…</string>
+    <string name="remove_download">حذف فایل آفلاین</string>
     <string name="offline_no_internet_title">اتصال اینترنت برقرار نیست</string>
     <string name="offline_switch_to_faqih">بازگشت به قاری آفلاین (الفقیه)</string>
     <string name="bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</string>
+    <string name="download_channel_name">دانلود صوت قرآن</string>
+    <string name="font_decrease">کوچک‌تر کردن قلم</string>
+    <string name="font_increase">بزرگ‌تر کردن قلم</string>
+    <string name="playback_speed_label">سرعت</string>
+    <string name="repeat_verse_label">تکرار آیه</string>
+    <string name="theme_system">سیستم</string>
+    <string name="theme_light">روز</string>
+    <string name="theme_dark">شب</string>
+    <string name="quick_access_surahs_title">سوره‌های پرکاربرد</string>
+    <string name="batch_download_short_surahs">دانلود سوره‌های کوتاه (۹۳ تا ۱۱۴)</string>
+    <string name="short_surahs_offline_ready">همه سوره‌های کوتاه آماده آفلاین هستند</string>
+    <string name="short_surahs_downloading">در حال دانلود سوره‌های کوتاه…</string>
 </resources>

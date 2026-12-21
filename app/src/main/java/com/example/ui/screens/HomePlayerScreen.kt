@@ -19,20 +19,28 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -47,13 +55,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.ReciterInfo
-import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.OfflineBadgeBg
 import com.example.ui.theme.OfflineBadgeContent
 import com.example.ui.theme.OnlineBadgeBg
@@ -69,7 +79,11 @@ fun HomePlayerScreen(
     onNextSurah: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSelectReciter: (ReciterInfo) -> Unit,
+    onDownloadCurrentSurah: () -> Unit,
+    onRemoveCurrentSurahDownload: () -> Unit,
     onOpenReadingScreen: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit,
+    onCycleThemeMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val totalDuration = state.durationMs.coerceAtLeast(1L)
@@ -108,8 +122,9 @@ fun HomePlayerScreen(
                     ) {
                         Text(
                             text = state.currentSurah.arabicName,
-                            fontFamily = AmiriFontFamily,
+                            fontFamily = AmiriQuranFontFamily,
                             fontSize = 40.sp,
+                            lineHeight = 64.sp,
                             color = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.Center
                         )
@@ -125,11 +140,20 @@ fun HomePlayerScreen(
 
                         Spacer(modifier = Modifier.height(22.dp))
 
+                        val playPauseLabel = if (state.isPlaying) {
+                            stringResource(R.string.pause_cd)
+                        } else {
+                            stringResource(R.string.play_cd)
+                        }
+
                         // Giant One-Tap Play / Pause Button
                         Button(
                             onClick = onTogglePlayPause,
                             modifier = Modifier
                                 .size(124.dp)
+                                .semantics {
+                                    contentDescription = "$playPauseLabel ${state.currentSurah.persianName}"
+                                }
                                 .testTag("home_play_pause_button"),
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
@@ -174,7 +198,6 @@ fun HomePlayerScreen(
 
                         Spacer(modifier = Modifier.height(18.dp))
 
-                        // Thick, easy-to-grab SeekBar
                         Slider(
                             value = displayedPositionMs.toFloat(),
                             onValueChange = {
@@ -188,6 +211,9 @@ fun HomePlayerScreen(
                             valueRange = 0f..totalDuration.toFloat(),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .semantics {
+                                    contentDescription = "نوار زمان پخش سوره"
+                                }
                                 .testTag("home_seek_slider"),
                             track = { sliderState ->
                                 SliderDefaults.Track(
@@ -228,7 +254,6 @@ fun HomePlayerScreen(
 
                         Spacer(modifier = Modifier.height(18.dp))
 
-                        // Large Previous / Next Surah Buttons
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -242,7 +267,8 @@ fun HomePlayerScreen(
                                 shape = MaterialTheme.shapes.large
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    // In RTL, Previous is on the right so the icon points right (▶|)
+                                    imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = null,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -267,7 +293,8 @@ fun HomePlayerScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
+                                    // In RTL, Next is on the left so the icon points left (|◀)
+                                    imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = null,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -300,6 +327,150 @@ fun HomePlayerScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Phase 3: 1-Tap Playback Speed & High-Contrast Theme Mode chips
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onCyclePlaybackSpeed,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp)
+                                    .testTag("home_speed_button"),
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Speed,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${stringResource(R.string.playback_speed_label)}: ${formatSpeedPersian(state.playbackSpeed)}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            val themeIcon = when (state.themeMode) {
+                                "LIGHT" -> Icons.Rounded.LightMode
+                                "DARK" -> Icons.Rounded.DarkMode
+                                else -> Icons.Rounded.BrightnessMedium
+                            }
+                            val themeLabel = when (state.themeMode) {
+                                "LIGHT" -> stringResource(R.string.theme_light)
+                                "DARK" -> stringResource(R.string.theme_dark)
+                                else -> stringResource(R.string.theme_system)
+                            }
+                            FilledTonalButton(
+                                onClick = onCycleThemeMode,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(54.dp)
+                                    .testTag("home_theme_button"),
+                                shape = MaterialTheme.shapes.large
+                            ) {
+                                Icon(
+                                    imageVector = themeIcon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "نمایش: $themeLabel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Phase 2: One-Tap Offline Download for Current Surah
+                        when {
+                            state.currentSurahDownloadProgress != null -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "${stringResource(R.string.downloading_progress)} ${(state.currentSurahDownloadProgress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { state.currentSurahDownloadProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            state.isCurrentSurahOfflineReady -> {
+                                OutlinedButton(
+                                    onClick = onRemoveCurrentSurahDownload,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("remove_current_download_button"),
+                                    shape = MaterialTheme.shapes.large,
+                                    border = BorderStroke(1.5.dp, OfflineBadgeBg)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = null,
+                                        tint = OfflineBadgeBg,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.offline_ready_badge),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = OfflineBadgeBg
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = stringResource(R.string.remove_download),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            else -> {
+                                OutlinedButton(
+                                    onClick = onDownloadCurrentSurah,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("download_current_surah_button"),
+                                    shape = MaterialTheme.shapes.large
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DownloadForOffline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.download_offline),
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -321,6 +492,18 @@ fun HomePlayerScreen(
                     reciter = reciter,
                     isSelected = isSelected,
                     onClick = { onSelectReciter(reciter) }
+                )
+            }
+
+            item(key = "home_sources_footer") {
+                Text(
+                    text = "منابع: صوت از mp3quran.net و QuranicAudio • متن عثمانی از AlQuran Cloud • زمان‌بندی از Quran.com",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
 
@@ -424,6 +607,12 @@ private fun ReciterSelectionCard(
             }
         }
     }
+}
+
+private fun formatSpeedPersian(speed: Float): String = when {
+    speed < 0.9f -> "۰.۸×"
+    speed > 1.1f -> "۱.۲×"
+    else -> "۱.۰×"
 }
 
 private fun formatDurationMs(ms: Long): String {

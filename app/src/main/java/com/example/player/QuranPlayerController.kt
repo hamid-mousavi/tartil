@@ -34,6 +34,7 @@ data class PlayerSnapshot(
     val isBuffering: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val playbackSpeed: Float = 1.0f,
     val isOfflineConnectionError: Boolean = false,
     val isUsingLocalAsset: Boolean = false
 )
@@ -73,6 +74,21 @@ class QuranPlayerController(context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val duration = mediaController?.duration?.takeIf { it > 0L } ?: _state.value.durationMs
+            if (playbackState == Player.STATE_ENDED) {
+                stopPolling()
+                mediaController?.pause()
+                mediaController?.seekTo(0L)
+                _state.update {
+                    it.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        currentPositionMs = 0L,
+                        durationMs = duration
+                    )
+                }
+                return
+            }
+
             _state.update {
                 it.copy(
                     isBuffering = buffering,
@@ -81,14 +97,13 @@ class QuranPlayerController(context: Context) {
                 )
             }
             if (playbackState == Player.STATE_READY) {
+                mediaController?.setPlaybackSpeed(_state.value.playbackSpeed)
                 syncCurrentPositionOnce()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             stopPolling()
-            // Never show technical error details to low-literacy/elderly users.
-            // Surface friendly offline recovery alert instead.
             _state.update {
                 it.copy(
                     isPlaying = false,
@@ -115,6 +130,7 @@ class QuranPlayerController(context: Context) {
                 val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
                 mediaController = controller
                 controller.addListener(playerListener)
+                controller.setPlaybackSpeed(_state.value.playbackSpeed)
                 pendingRequest?.let { req ->
                     pendingRequest = null
                     loadSurah(
@@ -142,6 +158,12 @@ class QuranPlayerController(context: Context) {
         val caps = cm.getNetworkCapabilities(network) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.75f, 1.25f)
+        _state.update { it.copy(playbackSpeed = clamped) }
+        mediaController?.setPlaybackSpeed(clamped)
     }
 
     fun loadSurah(
@@ -215,6 +237,7 @@ class QuranPlayerController(context: Context) {
         }
 
         controller.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+        controller.setPlaybackSpeed(_state.value.playbackSpeed)
         controller.prepare()
         controller.playWhenReady = autoPlay
     }

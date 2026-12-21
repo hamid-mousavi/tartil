@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +25,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,8 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -53,7 +59,7 @@ import com.example.ui.theme.ActiveWordPillBgDark
 import com.example.ui.theme.ActiveWordPillBgLight
 import com.example.ui.theme.ActiveWordPillTextDark
 import com.example.ui.theme.ActiveWordPillTextLight
-import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.viewmodel.QuranUiState
 
 @Composable
@@ -63,13 +69,16 @@ fun ReadingHighlightScreen(
     onTogglePlayPause: () -> Unit,
     onPreviousSurah: () -> Unit,
     onNextSurah: () -> Unit,
+    onIncreaseFontSize: () -> Unit,
+    onDecreaseFontSize: () -> Unit,
+    onCyclePlaybackSpeed: () -> Unit,
+    onToggleRepeatVerse: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
     val surah = state.currentSurah
     val showBismillahBanner = surah.id != 1 && surah.id != 9
 
-    // Smooth auto-scroll so the currently reciting verse stays in view
     LaunchedEffect(surah.id, state.activeVerseNumber) {
         val headerOffset = if (showBismillahBanner) 2 else 1
         val targetIndex = (state.activeVerseNumber - 1 + headerOffset)
@@ -78,6 +87,114 @@ fun ReadingHighlightScreen(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
+        // Single-row high-contrast accessibility bar (no nested menus)
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = onDecreaseFontSize,
+                    enabled = state.arabicFontSizeSp > 26.5f,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("reading_font_decrease_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text(
+                        text = "A-",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics {
+                            contentDescription = "کوچک‌تر کردن اندازه خط قرآن"
+                        }
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onIncreaseFontSize,
+                    enabled = state.arabicFontSizeSp < 43.5f,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("reading_font_increase_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Text(
+                        text = "A+",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics {
+                            contentDescription = "بزرگ‌تر کردن اندازه خط قرآن"
+                        }
+                    )
+                }
+
+                FilledTonalButton(
+                    onClick = onCyclePlaybackSpeed,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("reading_speed_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Speed,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = formatReadingSpeedPersian(state.playbackSpeed),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                val repeatActive = state.isRepeatVerseEnabled
+                FilledTonalButton(
+                    onClick = onToggleRepeatVerse,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("reading_repeat_verse_button"),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    colors = if (repeatActive) {
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.filledTonalButtonColors()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RepeatOne,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (repeatActive && state.repeatedVerseNumber != null) {
+                            "${stringResource(R.string.repeat_verse_label)} ${toArabicIndicDigits(state.repeatedVerseNumber)}"
+                        } else {
+                            stringResource(R.string.repeat_verse_label)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -107,8 +224,9 @@ fun ReadingHighlightScreen(
                         ) {
                             Text(
                                 text = surah.arabicName,
-                                fontFamily = AmiriFontFamily,
+                                fontFamily = AmiriQuranFontFamily,
                                 fontSize = 34.sp,
+                                lineHeight = 56.sp,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
@@ -124,9 +242,9 @@ fun ReadingHighlightScreen(
                     item(key = "bismillah_reading_header") {
                         Text(
                             text = stringResource(R.string.bismillah),
-                            fontFamily = AmiriFontFamily,
-                            fontSize = 30.sp,
-                            lineHeight = 52.sp,
+                            fontFamily = AmiriQuranFontFamily,
+                            fontSize = (state.arabicFontSizeSp - 1f).coerceAtLeast(24f).sp,
+                            lineHeight = (state.arabicFontSizeSp * 1.9f).sp,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
@@ -141,9 +259,13 @@ fun ReadingHighlightScreen(
                     key = { _, verse -> "${surah.id}_${verse.verseNumber}" }
                 ) { _, verse ->
                     val isVerseActive = state.activeVerseNumber == verse.verseNumber
+                    val isVerseRepeated = state.isRepeatVerseEnabled &&
+                        state.repeatedVerseNumber == verse.verseNumber
                     VerseHighlightCard(
                         verse = verse,
+                        fontSizeSp = state.arabicFontSizeSp,
                         isVerseActive = isVerseActive,
+                        isVerseRepeated = isVerseRepeated,
                         activeWordStartIndex = if (isVerseActive) state.activeWordStartIndex else -1,
                         activeWordEndIndex = if (isVerseActive) state.activeWordEndIndex else -1,
                         onTapWord = { wordIndex -> onTapWord(verse.verseNumber, wordIndex) }
@@ -152,7 +274,6 @@ fun ReadingHighlightScreen(
             }
         }
 
-        // Docked accessible quick player bar at bottom of reading view
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -176,7 +297,8 @@ fun ReadingHighlightScreen(
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
+                        // In RTL, Previous is on the right so the icon points right (▶|)
+                        imageVector = Icons.Rounded.SkipNext,
                         contentDescription = stringResource(R.string.prev_surah),
                         modifier = Modifier.size(30.dp)
                     )
@@ -228,7 +350,8 @@ fun ReadingHighlightScreen(
                     )
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipNext,
+                        // In RTL, Next is on the left so the icon points left (|◀)
+                        imageVector = Icons.Rounded.SkipPrevious,
                         contentDescription = stringResource(R.string.next_surah),
                         modifier = Modifier.size(30.dp)
                     )
@@ -242,18 +365,23 @@ fun ReadingHighlightScreen(
 @Composable
 private fun VerseHighlightCard(
     verse: QuranVerse,
+    fontSizeSp: Float,
     isVerseActive: Boolean,
+    isVerseRepeated: Boolean,
     activeWordStartIndex: Int,
     activeWordEndIndex: Int,
     onTapWord: (wordIndex: Int) -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val pillBg = if (isDark) ActiveWordPillBgDark else ActiveWordPillBgLight
     val pillText = if (isDark) ActiveWordPillTextDark else ActiveWordPillTextLight
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics {
+                contentDescription = "آیه ${verse.verseNumber}: ${verse.arabicText}"
+            }
             .testTag("reading_verse_${verse.verseNumber}"),
         shape = MaterialTheme.shapes.large,
         color = if (isVerseActive) {
@@ -262,8 +390,8 @@ private fun VerseHighlightCard(
             MaterialTheme.colorScheme.surfaceContainerLow
         },
         border = BorderStroke(
-            width = if (isVerseActive) 2.dp else 1.dp,
-            color = if (isVerseActive) {
+            width = if (isVerseActive || isVerseRepeated) 2.dp else 1.dp,
+            color = if (isVerseActive || isVerseRepeated) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.outlineVariant
@@ -275,7 +403,6 @@ private fun VerseHighlightCard(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 16.dp)
         ) {
-            // RTL FlowRow renders words right-to-left with generous spacing and capsule highlight pill
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
@@ -287,26 +414,27 @@ private fun VerseHighlightCard(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable { onTapWord(index) }
+                            .clickable(
+                                onClickLabel = "پخش از کلمه $word"
+                            ) { onTapWord(index) }
                             .testTag("verse_${verse.verseNumber}_word_$index"),
                         shape = RoundedCornerShape(50),
                         color = if (isWordActive) pillBg else Color.Transparent
                     ) {
                         Text(
                             text = word,
-                            fontFamily = AmiriFontFamily,
-                            fontSize = 31.sp,
-                            lineHeight = 56.sp,
+                            fontFamily = AmiriQuranFontFamily,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.95f).sp,
                             color = if (isWordActive) pillText else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                // Verse end marker ornament
                 Surface(
                     shape = CircleShape,
-                    color = if (isVerseActive) {
+                    color = if (isVerseActive || isVerseRepeated) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.secondaryContainer
@@ -314,15 +442,15 @@ private fun VerseHighlightCard(
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
                         .padding(start = 4.dp)
-                        .size(38.dp)
+                        .size(40.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = toArabicIndicDigits(verse.verseNumber),
-                            fontFamily = AmiriFontFamily,
+                            fontFamily = AmiriQuranFontFamily,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isVerseActive) {
+                            color = if (isVerseActive || isVerseRepeated) {
                                 MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onSecondaryContainer
@@ -333,6 +461,12 @@ private fun VerseHighlightCard(
             }
         }
     }
+}
+
+private fun formatReadingSpeedPersian(speed: Float): String = when {
+    speed < 0.9f -> "۰.۸×"
+    speed > 1.1f -> "۱.۲×"
+    else -> "۱.۰×"
 }
 
 private fun toArabicIndicDigits(number: Int): String {

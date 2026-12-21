@@ -10,7 +10,9 @@ import com.example.data.ReciterCatalog
 import com.example.data.ReciterInfo
 import com.example.data.ResumeDataStore
 import com.example.data.SurahInfo
+import com.example.data.UserAccessibilityPrefs
 import com.example.player.QuranCacheProvider
+import com.example.player.QuranDownloadTracker
 import com.example.player.QuranPlayerController
 import com.example.repository.TimingRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,7 @@ data class QuranUiState(
     val selectedReciter: ReciterInfo = ReciterCatalog.reciters.first(),
     val reciters: List<ReciterInfo> = ReciterCatalog.reciters,
     val surahs: List<SurahInfo> = QuranTextCatalog.surahs,
+    val quickAccessSurahs: List<SurahInfo> = emptyList(),
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val currentPositionMs: Long = 0L,
@@ -35,7 +38,16 @@ data class QuranUiState(
     val activeWordEndIndex: Int = -1,
     val hasWordTimingForCurrentSurah: Boolean = false,
     val isOfflineErrorVisible: Boolean = false,
-    val timingLoaded: Boolean = false
+    val timingLoaded: Boolean = false,
+    val downloadedSurahIds: Set<Int> = emptySet(),
+    val downloadProgressBySurahId: Map<Int, Float> = emptyMap(),
+    val isCurrentSurahOfflineReady: Boolean = false,
+    val currentSurahDownloadProgress: Float? = null,
+    val arabicFontSizeSp: Float = 31f,
+    val playbackSpeed: Float = 1.0f,
+    val themeMode: String = "SYSTEM",
+    val isRepeatVerseEnabled: Boolean = false,
+    val repeatedVerseNumber: Int? = null
 )
 
 class QuranViewModel(application: Application) : AndroidViewModel(application) {
@@ -43,96 +55,177 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val timingRepository = TimingRepository(application.applicationContext)
     private val resumeDataStore = ResumeDataStore(application.applicationContext)
     private val playerController = QuranPlayerController(application.applicationContext)
+    private val downloadTracker = QuranDownloadTracker(application.applicationContext)
 
-    private val timingLoadedFlow = MutableStateFlow(false)
+    private val corpusReadyFlow = MutableStateFlow(false)
+    private val loadedTimingRecitersFlow = MutableStateFlow<Set<String>>(emptySet())
+    private val surahsFlow = MutableStateFlow(QuranTextCatalog.surahs)
     private val selectedSurahIdFlow = MutableStateFlow(1)
     private val selectedReciterIdFlow = MutableStateFlow(ReciterCatalog.OFFLINE_RECITER_ID)
     private val lastSavedPositionMsFlow = MutableStateFlow(0L)
     private val lastSavedVerseFlow = MutableStateFlow(1)
+    private val repeatVerseTargetFlow = MutableStateFlow<Int?>(null)
 
     private var lastPersistedTimestampMs = 0L
+    private var lastLoopSeekTimestampMs = 0L
 
-    val uiState: StateFlow<QuranUiState> = combine(
-        timingLoadedFlow,
+    private val playbackAndSelectionFlow = combine(
+        corpusReadyFlow,
+        surahsFlow,
         selectedSurahIdFlow,
         selectedReciterIdFlow,
-        playerController.state,
-        lastSavedPositionMsFlow
-    ) { timingLoaded, surahId, reciterId, player, fallbackPos ->
-        val surah = QuranTextCatalog.getSurahById(surahId)
-        val reciter = ReciterCatalog.getById(reciterId)
-        val effectivePos = if (player.surahId == surahId && player.currentPositionMs > 0L) {
-            player.currentPositionMs
+        playerController.state
+    ) { corpusReady, surahs, surahId, reciterId, player ->
+        PlaybackSelectionSnapshot(corpusReady, surahs, surahId, reciterId, player)
+    }
+
+    private val downloadStateFlow = combine(
+        downloadTracker.downloadedKeys,
+        downloadTracker.downloadingProgress,
+        downloadTracker.failedKey
+    ) { downloadedKeys, progressMap, failedKey ->
+        DownloadStateSnapshot(downloadedKeys, progressMap, failedKey)
+    }
+
+    private val prefsFlow = combine(
+        resumeDataStore.accessibilityPrefsFlow,
+        repeatVerseTargetFlow,
+        lastSavedPositionMsFlow,
+        loadedTimingRecitersFlow
+    ) { accessPrefs, repeatVerse, fallbackPos, loadedTimings ->
+        PrefsSnapshot(accessPrefs, repeatVerse, fallbackPos, loadedTimings)
+    }
+
+    val uiState: StateFlow<QuranUiState> = combine(
+        playbackAndSelectionFlow,
+        downloadStateFlow,
+        prefsFlow
+    ) { sel, dl, prefs ->
+        val surah = QuranTextCatalog.getSurahById(sel.surahId)
+        val reciter = ReciterCatalog.getById(sel.reciterId)
+        val effectivePos = if (sel.player.surahId == sel.surahId && sel.player.currentPositionMs > 0L) {
+            sel.player.currentPositionMs
         } else {
-            fallbackPos
+            prefs.fallbackPos
         }
 
-        val supportsHighlight = reciter.isOfflinePrimary &&
-            timingLoaded &&
-            timingRepository.hasTimingForSurah(surahId)
+        val supportsHighlight = sel.corpusReady &&
+            reciter.id in prefs.loadedTimings &&
+            timingRepository.hasTimingForSurah(sel.surahId, reciter.id)
 
         val activeSeg = if (supportsHighlight) {
-            timingRepository.findActiveSegment(surahId, effectivePos)
+            timingRepository.findActiveSegment(sel.surahId, effectivePos, reciter.id)
         } else {
             null
         }
 
         val activeVerse = if (supportsHighlight) {
             activeSeg?.verseNumber
-                ?: timingRepository.findActiveVerseNumber(surahId, effectivePos)
+                ?: timingRepository.findActiveVerseNumber(sel.surahId, effectivePos, reciter.id)
                 ?: lastSavedVerseFlow.value
         } else {
-            1
+            lastSavedVerseFlow.value
         }
 
-        // Periodically persist playback position for Auto-Resume
-        if (player.isPlaying && kotlin.math.abs(effectivePos - lastPersistedTimestampMs) >= 1500L) {
+        // Handle Ayah Repeat Loop cleanly during 40ms position updates
+        val loopTargetVerse = prefs.repeatVerse
+        if (supportsHighlight && sel.player.isPlaying && loopTargetVerse != null) {
+            val bounds = timingRepository.getVerseTimeBounds(sel.surahId, loopTargetVerse, reciter.id)
+            if (bounds != null && effectivePos >= bounds.second &&
+                System.currentTimeMillis() - lastLoopSeekTimestampMs > 400L
+            ) {
+                lastLoopSeekTimestampMs = System.currentTimeMillis()
+                playerController.seekTo(bounds.first)
+            }
+        }
+
+        if (sel.player.isPlaying && kotlin.math.abs(effectivePos - lastPersistedTimestampMs) >= 1500L) {
             lastPersistedTimestampMs = effectivePos
             viewModelScope.launch {
                 resumeDataStore.savePlaybackPosition(
-                    surahId = surahId,
+                    surahId = sel.surahId,
                     verseNumber = activeVerse,
                     positionMs = effectivePos,
-                    reciterId = reciterId
+                    reciterId = sel.reciterId
                 )
             }
         }
+
+        val downloadedIds = mutableSetOf<Int>()
+        val progressBySurah = mutableMapOf<Int, Float>()
+        for (s in sel.surahs) {
+            val key = reciter.downloadKey(s.id)
+            val hasBundled = reciter.isOfflinePrimary && playerController.hasOfflineOpusAsset(s.id)
+            if (hasBundled || key in dl.downloadedKeys) {
+                downloadedIds.add(s.id)
+            }
+            dl.progressMap[key]?.let { pct ->
+                progressBySurah[s.id] = pct
+            }
+        }
+
+        val quickIds = listOf(1, 36, 55, 67, 112, 113, 114)
+        val quickSurahs = quickIds.mapNotNull { id -> sel.surahs.firstOrNull { it.id == id } }
 
         QuranUiState(
             currentSurah = surah,
             selectedReciter = reciter,
             reciters = ReciterCatalog.reciters,
-            surahs = QuranTextCatalog.surahs,
-            isPlaying = player.isPlaying,
-            isBuffering = player.isBuffering,
+            surahs = sel.surahs,
+            quickAccessSurahs = quickSurahs,
+            isPlaying = sel.player.isPlaying,
+            isBuffering = sel.player.isBuffering,
             currentPositionMs = effectivePos,
-            durationMs = player.durationMs,
+            durationMs = sel.player.durationMs,
             activeVerseNumber = activeVerse.coerceIn(1, surah.verses.size),
             activeWordStartIndex = activeSeg?.wordStartIndex ?: -1,
             activeWordEndIndex = activeSeg?.wordEndIndex ?: -1,
             hasWordTimingForCurrentSurah = supportsHighlight,
-            isOfflineErrorVisible = player.isOfflineConnectionError,
-            timingLoaded = timingLoaded
+            isOfflineErrorVisible = sel.player.isOfflineConnectionError || dl.failedKey != null,
+            timingLoaded = sel.corpusReady,
+            downloadedSurahIds = downloadedIds,
+            downloadProgressBySurahId = progressBySurah,
+            isCurrentSurahOfflineReady = surah.id in downloadedIds,
+            currentSurahDownloadProgress = progressBySurah[surah.id],
+            arabicFontSizeSp = prefs.accessPrefs.arabicFontSizeSp,
+            playbackSpeed = prefs.accessPrefs.playbackSpeed,
+            themeMode = prefs.accessPrefs.themeMode,
+            isRepeatVerseEnabled = loopTargetVerse != null,
+            repeatedVerseNumber = loopTargetVerse
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, QuranUiState())
 
     init {
         viewModelScope.launch {
-            timingRepository.ensureLoaded()
-            timingLoadedFlow.value = true
+            val allSurahs = QuranTextCatalog.ensureLoaded(getApplication())
+            surahsFlow.value = allSurahs
+            corpusReadyFlow.value = true
 
             val saved = resumeDataStore.resumeStateFlow.first()
+            val resolvedReciter = ReciterCatalog.getById(saved.reciterId)
+            val accessPrefs = resumeDataStore.accessibilityPrefsFlow.first()
             selectedSurahIdFlow.value = saved.surahId
-            selectedReciterIdFlow.value = saved.reciterId
+            selectedReciterIdFlow.value = resolvedReciter.id
             lastSavedPositionMsFlow.value = saved.positionMs
             lastSavedVerseFlow.value = saved.verseNumber
+            playerController.setPlaybackSpeed(accessPrefs.playbackSpeed)
+
+            ensureTimingLoaded(resolvedReciter.id)
 
             playerController.loadSurah(
                 surahId = saved.surahId,
-                reciterId = saved.reciterId,
+                reciterId = resolvedReciter.id,
                 startPositionMs = saved.positionMs,
                 autoPlay = false
             )
+        }
+    }
+
+    private fun ensureTimingLoaded(reciterId: String) {
+        if (reciterId in loadedTimingRecitersFlow.value) return
+        viewModelScope.launch {
+            timingRepository.ensureLoaded(reciterId)
+            loadedTimingRecitersFlow.value = loadedTimingRecitersFlow.value + reciterId
         }
     }
 
@@ -153,6 +246,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         lastSavedPositionMsFlow.value = 0L
         lastSavedVerseFlow.value = 1
         lastPersistedTimestampMs = 0L
+        repeatVerseTargetFlow.value = null
 
         val reciterId = selectedReciterIdFlow.value
         viewModelScope.launch {
@@ -184,12 +278,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onTapWord(verseNumber: Int, wordIndex: Int) {
         val surahId = uiState.value.currentSurah.id
-        val startMs = timingRepository.findStartMsForWord(surahId, verseNumber, wordIndex)
-            ?: timingRepository.findStartMsForVerse(surahId, verseNumber)
+        val reciterId = uiState.value.selectedReciter.id
+        val startMs = timingRepository.findStartMsForWord(surahId, verseNumber, wordIndex, reciterId)
+            ?: timingRepository.findStartMsForVerse(surahId, verseNumber, reciterId)
             ?: return
 
         lastSavedPositionMsFlow.value = startMs
         lastSavedVerseFlow.value = verseNumber
+        if (repeatVerseTargetFlow.value != null) {
+            repeatVerseTargetFlow.value = verseNumber
+        }
 
         val playerState = playerController.state.value
         if (playerState.surahId != surahId || !playerState.isPlaying) {
@@ -205,15 +303,54 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         saveCurrentPositionNow(explicitPos = startMs, explicitVerse = verseNumber)
     }
 
+    fun onIncreaseFontSize() {
+        val steps = listOf(26f, 31f, 38f, 44f)
+        val current = uiState.value.arabicFontSizeSp
+        val next = steps.firstOrNull { it > current + 0.5f } ?: steps.last()
+        viewModelScope.launch { resumeDataStore.saveFontSize(next) }
+    }
+
+    fun onDecreaseFontSize() {
+        val steps = listOf(26f, 31f, 38f, 44f)
+        val current = uiState.value.arabicFontSizeSp
+        val prev = steps.lastOrNull { it < current - 0.5f } ?: steps.first()
+        viewModelScope.launch { resumeDataStore.saveFontSize(prev) }
+    }
+
+    fun onCyclePlaybackSpeed() {
+        val speeds = listOf(0.8f, 1.0f, 1.2f)
+        val current = uiState.value.playbackSpeed
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }
+        val next = speeds[(idx + 1) % speeds.size]
+        playerController.setPlaybackSpeed(next)
+        viewModelScope.launch { resumeDataStore.savePlaybackSpeed(next) }
+    }
+
+    fun onToggleRepeatVerse() {
+        val currentTarget = repeatVerseTargetFlow.value
+        if (currentTarget != null) {
+            repeatVerseTargetFlow.value = null
+        } else {
+            repeatVerseTargetFlow.value = uiState.value.activeVerseNumber
+        }
+    }
+
+    fun onCycleThemeMode() {
+        val modes = listOf("SYSTEM", "LIGHT", "DARK")
+        val idx = modes.indexOf(uiState.value.themeMode)
+        val next = modes[(idx + 1) % modes.size]
+        viewModelScope.launch { resumeDataStore.saveThemeMode(next) }
+    }
+
     fun onSelectReciter(reciter: ReciterInfo) {
         val surahId = uiState.value.currentSurah.id
         val currentPos = uiState.value.currentPositionMs
+        ensureTimingLoaded(reciter.id)
 
         if (!reciter.isOfflinePrimary) {
             val cdnUrl = reciter.buildCdnUrl(surahId)
             val isCached = QuranCacheProvider.isUrlCached(getApplication(), cdnUrl)
             if (!isCached && !playerController.isNetworkAvailable()) {
-                // Offline and not cached -> show friendly offline alert with 1-tap switch back to Al-Faqih
                 playerController.pause()
                 selectedReciterIdFlow.value = reciter.id
                 playerController.loadSurah(
@@ -238,8 +375,50 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun onDownloadSurah(surahId: Int) {
+        val state = uiState.value
+        val reciter = state.selectedReciter
+        val surah = QuranTextCatalog.getSurahById(surahId)
+        if (!playerController.isNetworkAvailable()) {
+            playerController.loadSurah(
+                surahId = surahId,
+                reciterId = reciter.id,
+                startPositionMs = state.currentPositionMs,
+                autoPlay = true
+            )
+            return
+        }
+        downloadTracker.startDownload(reciter, surah)
+    }
+
+    fun onDownloadShortSurahsBatch() {
+        val state = uiState.value
+        val reciter = state.selectedReciter
+        if (!playerController.isNetworkAvailable()) {
+            playerController.loadSurah(
+                surahId = state.currentSurah.id,
+                reciterId = reciter.id,
+                startPositionMs = state.currentPositionMs,
+                autoPlay = true
+            )
+            return
+        }
+        for (id in 93..114) {
+            if (id !in state.downloadedSurahIds && id !in state.downloadProgressBySurahId) {
+                downloadTracker.startDownload(reciter, QuranTextCatalog.getSurahById(id))
+            }
+        }
+    }
+
+    fun onRemoveSurahDownload(surahId: Int) {
+        val reciter = uiState.value.selectedReciter
+        val surah = QuranTextCatalog.getSurahById(surahId)
+        downloadTracker.removeDownload(reciter, surah)
+    }
+
     fun onFallbackToOfflineReciter() {
         playerController.clearOfflineError()
+        downloadTracker.clearFailedState()
         val offlineReciter = ReciterCatalog.getById(ReciterCatalog.OFFLINE_RECITER_ID)
         selectedReciterIdFlow.value = offlineReciter.id
         viewModelScope.launch {
@@ -255,6 +434,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onDismissOfflineError() {
         playerController.clearOfflineError()
+        downloadTracker.clearFailedState()
     }
 
     private fun saveCurrentPositionNow(
@@ -276,9 +456,31 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         saveCurrentPositionNow()
+        downloadTracker.release()
         playerController.release()
         super.onCleared()
     }
+
+    private data class PlaybackSelectionSnapshot(
+        val corpusReady: Boolean,
+        val surahs: List<SurahInfo>,
+        val surahId: Int,
+        val reciterId: String,
+        val player: com.example.player.PlayerSnapshot
+    )
+
+    private data class DownloadStateSnapshot(
+        val downloadedKeys: Set<String>,
+        val progressMap: Map<String, Float>,
+        val failedKey: String?
+    )
+
+    private data class PrefsSnapshot(
+        val accessPrefs: UserAccessibilityPrefs,
+        val repeatVerse: Int?,
+        val fallbackPos: Long,
+        val loadedTimings: Set<String>
+    )
 
     companion object {
         fun factory(application: Application): ViewModelProvider.Factory =

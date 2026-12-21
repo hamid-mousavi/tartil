@@ -15,8 +15,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -24,19 +34,35 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.SurahInfo
-import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.ui.theme.OfflineBadgeBg
+import com.example.ui.theme.OfflineBadgeContent
 
 @Composable
 fun SurahListScreen(
     surahs: List<SurahInfo>,
+    quickAccessSurahs: List<SurahInfo>,
     currentSurahId: Int,
+    downloadedSurahIds: Set<Int>,
+    downloadProgressBySurahId: Map<Int, Float>,
     onSelectSurah: (Int) -> Unit,
+    onDownloadSurah: (Int) -> Unit,
+    onRemoveSurahDownload: (Int) -> Unit,
+    onDownloadShortSurahsBatch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val allShortDownloaded = (93..114).all { it in downloadedSurahIds }
+    val anyShortDownloading = (93..114).any { it in downloadProgressBySurahId }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -49,11 +75,181 @@ fun SurahListScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "surah_list_header") {
-                Text(
-                    text = "انتخاب سوره",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "انتخاب سوره",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "${surahs.size} سوره",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (quickAccessSurahs.isNotEmpty()) {
+                item(key = "quick_access_section") {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.quick_access_surahs_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp)
+                        ) {
+                            items(
+                                items = quickAccessSurahs,
+                                key = { "quick_${it.id}" }
+                            ) { quickSurah ->
+                                val isSelected = quickSurah.id == currentSurahId
+                                val isDownloaded = quickSurah.id in downloadedSurahIds
+                                Surface(
+                                    onClick = { onSelectSurah(quickSurah.id) },
+                                    modifier = Modifier
+                                        .widthIn(min = 132.dp)
+                                        .testTag("quick_surah_${quickSurah.id}"),
+                                    shape = MaterialTheme.shapes.large,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = quickSurah.arabicName,
+                                            fontFamily = AmiriQuranFontFamily,
+                                            fontSize = 24.sp,
+                                            lineHeight = 40.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (isDownloaded) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.OfflinePin,
+                                                    contentDescription = null,
+                                                    tint = OfflineBadgeBg,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = quickSurah.persianName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "batch_download_card") {
+                Button(
+                    onClick = onDownloadShortSurahsBatch,
+                    enabled = !allShortDownloaded && !anyShortDownloading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .testTag("batch_download_short_surahs_button"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = if (allShortDownloaded) {
+                        ButtonDefaults.buttonColors(
+                            disabledContainerColor = OfflineBadgeBg.copy(alpha = 0.16f),
+                            disabledContentColor = OfflineBadgeBg
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                ) {
+                    when {
+                        anyShortDownloading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.short_surahs_downloading),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        allShortDownloaded -> {
+                            Icon(
+                                imageVector = Icons.Rounded.OfflinePin,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.short_surahs_offline_ready),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Rounded.DownloadForOffline,
+                                contentDescription = null,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.batch_download_short_surahs),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
             }
 
             items(
@@ -61,10 +257,16 @@ fun SurahListScreen(
                 key = { it.id }
             ) { surah ->
                 val isSelected = surah.id == currentSurahId
+                val isDownloaded = surah.id in downloadedSurahIds
+                val progress = downloadProgressBySurahId[surah.id]
+
                 Surface(
                     onClick = { onSelectSurah(surah.id) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .semantics {
+                            contentDescription = "سوره ${surah.id}، ${surah.persianName}، ${surah.verses.size} آیه"
+                        }
                         .testTag("surah_item_${surah.id}"),
                     shape = MaterialTheme.shapes.large,
                     color = if (isSelected) {
@@ -84,7 +286,7 @@ fun SurahListScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 18.dp),
+                            .padding(horizontal = 14.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -95,7 +297,7 @@ fun SurahListScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(52.dp)
+                                modifier = Modifier.size(50.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -107,7 +309,7 @@ fun SurahListScreen(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(16.dp))
+                            Spacer(modifier = Modifier.width(14.dp))
 
                             Column {
                                 Text(
@@ -125,14 +327,58 @@ fun SurahListScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         Text(
                             text = surah.arabicName,
-                            fontFamily = AmiriFontFamily,
-                            fontSize = 30.sp,
+                            fontFamily = AmiriQuranFontFamily,
+                            fontSize = 28.sp,
+                            lineHeight = 44.sp,
                             color = MaterialTheme.colorScheme.primary
                         )
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        when {
+                            progress != null -> {
+                                Box(
+                                    modifier = Modifier.size(48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 3.dp
+                                    )
+                                }
+                            }
+                            isDownloaded -> {
+                                IconButton(
+                                    onClick = { onRemoveSurahDownload(surah.id) },
+                                    modifier = Modifier.testTag("remove_surah_dl_${surah.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OfflinePin,
+                                        contentDescription = stringResource(R.string.offline_ready_badge),
+                                        tint = OfflineBadgeBg,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                            else -> {
+                                IconButton(
+                                    onClick = { onDownloadSurah(surah.id) },
+                                    modifier = Modifier.testTag("download_surah_${surah.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DownloadForOffline,
+                                        contentDescription = stringResource(R.string.download_offline),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

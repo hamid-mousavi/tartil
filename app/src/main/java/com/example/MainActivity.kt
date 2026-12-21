@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,6 +40,7 @@ import com.example.ui.screens.HomePlayerScreen
 import com.example.ui.screens.ReadingHighlightScreen
 import com.example.ui.screens.SurahListScreen
 import com.example.ui.theme.TartilTheme
+import com.example.viewmodel.QuranUiState
 import com.example.viewmodel.QuranViewModel
 
 private enum class MvpTab {
@@ -55,16 +57,27 @@ class MainActivity : ComponentActivity() {
             val viewModel: QuranViewModel = viewModel(
                 factory = QuranViewModel.factory(application)
             )
-            TartilTheme {
-                AccessibleQuranMvpApp(viewModel = viewModel)
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val darkTheme = when (state.themeMode) {
+                "DARK" -> true
+                "LIGHT" -> false
+                else -> isSystemInDarkTheme()
+            }
+            TartilTheme(darkTheme = darkTheme) {
+                AccessibleQuranMvpApp(
+                    state = state,
+                    viewModel = viewModel
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AccessibleQuranMvpApp(viewModel: QuranViewModel) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
+private fun AccessibleQuranMvpApp(
+    state: QuranUiState,
+    viewModel: QuranViewModel
+) {
     var activeTab by rememberSaveable { mutableStateOf(MvpTab.PLAYER) }
 
     if (activeTab != MvpTab.PLAYER) {
@@ -156,7 +169,15 @@ private fun AccessibleQuranMvpApp(viewModel: QuranViewModel) {
                         onNextSurah = viewModel::onNextSurah,
                         onSeekTo = viewModel::onSeekTo,
                         onSelectReciter = viewModel::onSelectReciter,
-                        onOpenReadingScreen = { activeTab = MvpTab.READING }
+                        onDownloadCurrentSurah = {
+                            viewModel.onDownloadSurah(state.currentSurah.id)
+                        },
+                        onRemoveCurrentSurahDownload = {
+                            viewModel.onRemoveSurahDownload(state.currentSurah.id)
+                        },
+                        onOpenReadingScreen = { activeTab = MvpTab.READING },
+                        onCyclePlaybackSpeed = viewModel::onCyclePlaybackSpeed,
+                        onCycleThemeMode = viewModel::onCycleThemeMode
                     )
                 }
 
@@ -166,18 +187,28 @@ private fun AccessibleQuranMvpApp(viewModel: QuranViewModel) {
                         onTapWord = viewModel::onTapWord,
                         onTogglePlayPause = viewModel::onTogglePlayPause,
                         onPreviousSurah = viewModel::onPreviousSurah,
-                        onNextSurah = viewModel::onNextSurah
+                        onNextSurah = viewModel::onNextSurah,
+                        onIncreaseFontSize = viewModel::onIncreaseFontSize,
+                        onDecreaseFontSize = viewModel::onDecreaseFontSize,
+                        onCyclePlaybackSpeed = viewModel::onCyclePlaybackSpeed,
+                        onToggleRepeatVerse = viewModel::onToggleRepeatVerse
                     )
                 }
 
                 MvpTab.SURAHS -> {
                     SurahListScreen(
                         surahs = state.surahs,
+                        quickAccessSurahs = state.quickAccessSurahs,
                         currentSurahId = state.currentSurah.id,
+                        downloadedSurahIds = state.downloadedSurahIds,
+                        downloadProgressBySurahId = state.downloadProgressBySurahId,
                         onSelectSurah = { surahId ->
                             viewModel.onSelectSurah(surahId, autoPlay = true)
                             activeTab = MvpTab.READING
-                        }
+                        },
+                        onDownloadSurah = viewModel::onDownloadSurah,
+                        onRemoveSurahDownload = viewModel::onRemoveSurahDownload,
+                        onDownloadShortSurahsBatch = viewModel::onDownloadShortSurahsBatch
                     )
                 }
             }

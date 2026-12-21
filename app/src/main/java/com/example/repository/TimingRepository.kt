@@ -1,6 +1,7 @@
 package com.example.repository
 
 import android.content.Context
+import com.example.data.ReciterCatalog
 import com.example.data.TimingDocument
 import com.example.data.WordSegment
 import kotlinx.coroutines.Dispatchers
@@ -8,6 +9,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 
 class TimingRepository(private val context: Context) {
@@ -16,27 +18,30 @@ class TimingRepository(private val context: Context) {
         ignoreUnknownKeys = true
     }
 
-    @Volatile
-    private var segmentsBySurah: Map<Int, List<WordSegment>> = emptyMap()
+    private val segmentsByReciterAndSurah =
+        ConcurrentHashMap<String, Map<Int, List<WordSegment>>>()
 
-    @Volatile
-    private var audioSourceTemplate: String =
-        "https://cdn.mp3quran.net/audio/muhammad-faqih/r1/{SSS}.mp3"
+    private val audioTemplatesByReciter = ConcurrentHashMap<String, String>()
 
-    @Volatile
-    private var isLoaded = false
+    private val loadedReciters = ConcurrentHashMap.newKeySet<String>()
 
-    suspend fun ensureLoaded() {
-        if (isLoaded) return
+    suspend fun ensureLoaded(reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID) {
+        val reciter = ReciterCatalog.getById(reciterId)
+        val key = reciter.id
+        if (key in loadedReciters) return
+
         withContext(Dispatchers.IO) {
-            if (isLoaded) return@withContext
-            val rawJson = readTimingAssetText() ?: return@withContext
+            if (key in loadedReciters) return@withContext
+            val rawJson = readTimingAssetText(reciter.timingAssetBaseName) ?: return@withContext
             val doc = runCatching {
                 json.decodeFromString<TimingDocument>(rawJson)
             }.getOrNull() ?: return@withContext
 
             if (doc.audioSource.isNotBlank()) {
-                audioSourceTemplate = doc.audioSource
+                val cleaned = doc.audioSource.trim().substringBefore(" ")
+                if (cleaned.startsWith("http")) {
+                    audioTemplatesByReciter[key] = cleaned
+                }
             }
 
             val grouped = mutableMapOf<Int, MutableList<WordSegment>>()
@@ -64,27 +69,29 @@ class TimingRepository(private val context: Context) {
                 }
             }
 
-            // Always sort segments by startMs ascending for Binary Search,
+            // Sort segments by startMs ascending for Binary Search,
             // supporting repeated words on waqf/repetition in long verses.
-            segmentsBySurah = grouped.mapValues { (_, list) ->
+            segmentsByReciterAndSurah[key] = grouped.mapValues { (_, list) ->
                 list.sortedWith(compareBy<WordSegment> { it.startMs }.thenBy { it.endMs })
             }
-            isLoaded = true
+            loadedReciters.add(key)
         }
     }
 
-    private fun readTimingAssetText(): String? {
+    private fun readTimingAssetText(baseName: String): String? {
         val assetFiles = runCatching { context.assets.list("")?.toSet() }.getOrNull().orEmpty()
+        val gzName = "$baseName.json.gz"
+        val jsonName = "$baseName.json"
         return when {
-            "faqih.json.gz" in assetFiles -> {
-                context.assets.open("faqih.json.gz").use { rawStream ->
+            gzName in assetFiles -> {
+                context.assets.open(gzName).use { rawStream ->
                     GZIPInputStream(rawStream).use { gzipStream ->
                         BufferedReader(InputStreamReader(gzipStream, Charsets.UTF_8)).readText()
                     }
                 }
             }
-            "faqih.json" in assetFiles -> {
-                context.assets.open("faqih.json").use { stream ->
+            jsonName in assetFiles -> {
+                context.assets.open(jsonName).use { stream ->
                     BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).readText()
                 }
             }
@@ -92,17 +99,25 @@ class TimingRepository(private val context: Context) {
         }
     }
 
-    fun getAudioSourceTemplate(): String = audioSourceTemplate
+    fun getAudioSourceTemplate(reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID): String {
+        val reciter = ReciterCatalog.getById(reciterId)
+        return audioTemplatesByReciter[reciter.id] ?: reciter.cdnTemplate
+    }
 
-    fun hasTimingForSurah(surahId: Int): Boolean =
-        segmentsBySurah[surahId]?.isNotEmpty() == true
+    fun hasTimingForSurah(
+        surahId: Int,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): Boolean = segmentsByReciterAndSurah[reciterId]?.get(surahId)?.isNotEmpty() == true
 
     /**
      * Binary Search over segments sorted by startMs to find the active word segment at positionMs.
-     * Handles half-open intervals [startMs, endMs) and repeated words in long verses.
      */
-    fun findActiveSegment(surahId: Int, positionMs: Long): WordSegment? {
-        val list = segmentsBySurah[surahId] ?: return null
+    fun findActiveSegment(
+        surahId: Int,
+        positionMs: Long,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): WordSegment? {
+        val list = segmentsByReciterAndSurah[reciterId]?.get(surahId) ?: return null
         if (list.isEmpty() || positionMs < list.first().startMs) return null
 
         var low = 0
@@ -122,7 +137,6 @@ class TimingRepository(private val context: Context) {
 
         if (candidateIndex == -1) return null
 
-        // Check candidate and immediate neighbors in case of overlapping segments
         val candidate = list[candidateIndex]
         if (positionMs < candidate.endMs) {
             return candidate
@@ -139,11 +153,12 @@ class TimingRepository(private val context: Context) {
         return null
     }
 
-    /**
-     * Finds the nearest verse number for a given playback position (even during brief pauses between words).
-     */
-    fun findActiveVerseNumber(surahId: Int, positionMs: Long): Int? {
-        val list = segmentsBySurah[surahId] ?: return null
+    fun findActiveVerseNumber(
+        surahId: Int,
+        positionMs: Long,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): Int? {
+        val list = segmentsByReciterAndSurah[reciterId]?.get(surahId) ?: return null
         if (list.isEmpty()) return null
 
         var low = 0
@@ -162,12 +177,13 @@ class TimingRepository(private val context: Context) {
         return list[candidateIndex].verseNumber
     }
 
-    /**
-     * Finds the startMs of a tapped word for Tap-to-Seek.
-     * Matches half-open range [wordStartIndex, wordEndIndex).
-     */
-    fun findStartMsForWord(surahId: Int, verseNumber: Int, wordIndex: Int): Long? {
-        val list = segmentsBySurah[surahId] ?: return null
+    fun findStartMsForWord(
+        surahId: Int,
+        verseNumber: Int,
+        wordIndex: Int,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): Long? {
+        val list = segmentsByReciterAndSurah[reciterId]?.get(surahId) ?: return null
         return list.firstOrNull { seg ->
             seg.verseNumber == verseNumber &&
                 wordIndex >= seg.wordStartIndex &&
@@ -175,8 +191,25 @@ class TimingRepository(private val context: Context) {
         }?.startMs
     }
 
-    fun findStartMsForVerse(surahId: Int, verseNumber: Int): Long? {
-        val list = segmentsBySurah[surahId] ?: return null
+    fun findStartMsForVerse(
+        surahId: Int,
+        verseNumber: Int,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): Long? {
+        val list = segmentsByReciterAndSurah[reciterId]?.get(surahId) ?: return null
         return list.firstOrNull { it.verseNumber == verseNumber }?.startMs
+    }
+
+    fun getVerseTimeBounds(
+        surahId: Int,
+        verseNumber: Int,
+        reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID
+    ): Pair<Long, Long>? {
+        val list = segmentsByReciterAndSurah[reciterId]?.get(surahId) ?: return null
+        val verseSegments = list.filter { it.verseNumber == verseNumber }
+        if (verseSegments.isEmpty()) return null
+        val start = verseSegments.minOf { it.startMs }
+        val end = verseSegments.maxOf { it.endMs }
+        return start to end
     }
 }
