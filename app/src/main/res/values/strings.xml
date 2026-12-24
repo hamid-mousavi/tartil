@@ -77,4 +77,17 @@
     <string name="download_synced_duas_batch">دانلود همه دعاها</string>
     <string name="download_individual_dua">انتخاب دعا برای دانلود</string>
     <string name="all_duas_offline_ready">همه دعاها آماده آفلاین هستند</string>
+    <string name="auto_next_label">ادامه خودکار</string>
+    <string name="sleep_timer_label">تایمر خواب</string>
+    <string name="touch_lock_enable_cd">قفل لمس صفحه</string>
+    <string name="touch_lock_banner">صفحه قفل است • برای باز کردن لمس کنید</string>
+    <string name="reading_tools_menu_cd">تنظیمات متن و قفل صفحه</string>
+    <string name="reading_tools_sheet_title">اندازه متن و قفل صفحه</string>
+    <string name="font_increase_short">بزرگ‌نمایی</string>
+    <string name="font_decrease_short">کوچک‌نمایی</string>
+    <string name="touch_lock_button_label">قفل لمس صفحه</string>
+    <string name="daily_dhikr_title">ذکرهای روزانه و تسبیحات</string>
+    <string name="daily_dhikr_today_label">ذکر امروز</string>
+    <string name="daily_dhikr_reset">از نو</string>
+    <string name="daily_dhikr_tap_hint">برای شمردن اینجا بزنید</string>
 </resources>

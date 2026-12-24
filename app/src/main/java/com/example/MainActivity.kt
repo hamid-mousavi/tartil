@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.OfflineConnectionDialog
+import com.example.ui.screens.DailyDhikrScreen
 import com.example.ui.screens.DuaHomeScreen
 import com.example.ui.screens.DuaListScreen
 import com.example.ui.screens.DuaReadingScreen
@@ -70,6 +71,7 @@ private enum class AppDestination {
     READING,
     DUA_LIST,
     DUA_READING,
+    DAILY_DHIKR,
     SETTINGS
 }
 
@@ -121,6 +123,7 @@ private fun TartilAccessibleApp(
                 AppDestination.DUA_LIST -> duaListReturnTarget
                 AppDestination.READING -> AppDestination.HOME
                 AppDestination.DUA_READING -> AppDestination.HOME
+                AppDestination.DAILY_DHIKR -> AppDestination.HOME
                 AppDestination.SETTINGS -> AppDestination.HOME
                 AppDestination.HOME -> AppDestination.HOME
             }
@@ -231,6 +234,9 @@ private fun TartilAccessibleApp(
                                     duaListReturnTarget = AppDestination.HOME
                                     currentScreen = AppDestination.DUA_LIST
                                 },
+                                onOpenDailyDhikr = {
+                                    currentScreen = AppDestination.DAILY_DHIKR
+                                },
                                 onSelectFavoriteDua = { duaId ->
                                     viewModel.onSelectDua(duaId, autoPlay = true)
                                     currentScreen = AppDestination.DUA_READING
@@ -290,7 +296,10 @@ private fun TartilAccessibleApp(
                         onIncreaseFontSize = viewModel::onIncreaseFontSize,
                         onDecreaseFontSize = viewModel::onDecreaseFontSize,
                         onToggleSlowMode = viewModel::onToggleSlowMode,
-                        onToggleRepeatVerse = viewModel::onToggleRepeatVerse
+                        onToggleRepeatVerse = viewModel::onToggleRepeatVerse,
+                        onToggleAutoPlayNext = viewModel::onToggleAutoPlayNext,
+                        onCycleSleepTimer = viewModel::onCycleSleepTimer,
+                        onAnnounceTouchLock = viewModel::onAnnounceTouchLock
                     )
                 }
 
@@ -333,7 +342,25 @@ private fun TartilAccessibleApp(
                         onIncreaseFontSize = viewModel::onIncreaseFontSize,
                         onDecreaseFontSize = viewModel::onDecreaseFontSize,
                         onToggleSlowMode = viewModel::onToggleSlowMode,
-                        onToggleRepeatPhrase = viewModel::onToggleRepeatDuaPhrase
+                        onToggleRepeatPhrase = viewModel::onToggleRepeatDuaPhrase,
+                        onToggleAutoPlayNext = viewModel::onToggleAutoPlayNext,
+                        onCycleSleepTimer = viewModel::onCycleSleepTimer,
+                        onAnnounceTouchLock = viewModel::onAnnounceTouchLock
+                    )
+                }
+
+                AppDestination.DAILY_DHIKR -> {
+                    DailyDhikrScreen(
+                        state = state,
+                        onNavigateHome = {
+                            activeHomeTab = HomeTab.DUA
+                            currentScreen = AppDestination.HOME
+                        },
+                        onPlayGuide = viewModel::onPlayDhikrGuide,
+                        onSelectDhikr = viewModel::onSelectDailyDhikr,
+                        onIncrementDhikr = viewModel::onIncrementDailyDhikr,
+                        onResetDhikr = viewModel::onResetDailyDhikr,
+                        onPlayDhikrAudio = viewModel::onPlayDailyDhikr
                     )
                 }
 

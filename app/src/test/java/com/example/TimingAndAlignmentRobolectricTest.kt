@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.DailyDhikrCatalog
 import com.example.data.DuaCatalog
 import com.example.data.QuranTextCatalog
 import com.example.data.QuranVerse
@@ -25,6 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.util.Calendar
 import java.util.zip.GZIPInputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -372,5 +374,66 @@ class TimingAndAlignmentRobolectricTest {
                 readyReciterIdsForCurrentSurah = setOf("minshawi")
             )?.id
         )
+    }
+
+    @Test
+    fun dailyDhikrCatalogAndPromptAudioPlayerWorkCorrectly() {
+        assertEquals(11, DailyDhikrCatalog.items.size)
+
+        val tasbih = DailyDhikrCatalog.getById("tasbih_zahra")
+        assertTrue(tasbih.isMultiStage)
+        assertEquals(100, tasbih.targetCount)
+
+        val s0 = DailyDhikrCatalog.resolveActiveStage(tasbih, 0)
+        assertEquals("الله اکبر", s0.persianReading)
+        assertEquals(0, s0.stageCurrent)
+        assertEquals(34, s0.stageTarget)
+
+        val s33 = DailyDhikrCatalog.resolveActiveStage(tasbih, 33)
+        assertEquals("الله اکبر", s33.persianReading)
+        assertEquals(33, s33.stageCurrent)
+
+        val s34 = DailyDhikrCatalog.resolveActiveStage(tasbih, 34)
+        assertEquals("الحمدلله", s34.persianReading)
+        assertEquals(0, s34.stageCurrent)
+        assertEquals(33, s34.stageTarget)
+
+        val s67 = DailyDhikrCatalog.resolveActiveStage(tasbih, 67)
+        assertEquals("سبحان الله", s67.persianReading)
+        assertEquals(0, s67.stageCurrent)
+        assertEquals(33, s67.stageTarget)
+
+        val s100 = DailyDhikrCatalog.resolveActiveStage(tasbih, 100)
+        assertEquals("سبحان الله", s100.persianReading)
+        assertEquals(33, s100.stageCurrent)
+
+        val weekdays = mapOf(
+            Calendar.SATURDAY to "saturday",
+            Calendar.SUNDAY to "sunday",
+            Calendar.MONDAY to "monday",
+            Calendar.TUESDAY to "tuesday",
+            Calendar.WEDNESDAY to "wednesday",
+            Calendar.THURSDAY to "thursday",
+            Calendar.FRIDAY to "friday"
+        )
+        for ((calDay, expectedId) in weekdays) {
+            assertEquals(expectedId, DailyDhikrCatalog.getTodayWeekdayDhikr(calDay).id)
+        }
+
+        val player = PromptAudioPlayer(context)
+        player.playPrompt(QuranViewModel.PROMPT_AUTO_NEXT_ON)
+        player.playPrompt(QuranViewModel.PROMPT_SLEEP_15)
+        player.playPrompt(QuranViewModel.PROMPT_TOUCH_LOCK_ON)
+        player.playPrompt(QuranViewModel.PROMPT_GUIDE_DHIKR)
+        player.playPrompt(QuranViewModel.PROMPT_DHIKR_COMPLETED)
+        player.playDhikr(
+            dhikrId = tasbih.id,
+            spokenPersianText = s0.persianReading,
+            spokenArabicText = s0.arabicText
+        )
+        player.stop()
+        assertNull(player.activePromptKey.value)
+        assertNull(player.activeDhikrSpeakerId.value)
+        player.release()
     }
 }

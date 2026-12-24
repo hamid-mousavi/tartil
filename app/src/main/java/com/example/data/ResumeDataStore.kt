@@ -19,7 +19,13 @@ data class UserAccessibilityPrefs(
     val arabicFontSizeSp: Float = 31f,
     val playbackSpeed: Float = 1.0f,
     val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK
-    val hasRequestedMicPermission: Boolean = false
+    val hasRequestedMicPermission: Boolean = false,
+    val autoPlayNextEnabled: Boolean = false
+)
+
+data class SavedDhikrState(
+    val dhikrId: String = "tasbih_zahra",
+    val count: Int = 0
 )
 
 class ResumeDataStore(private val context: Context) {
@@ -36,6 +42,9 @@ class ResumeDataStore(private val context: Context) {
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HAS_REQUESTED_MIC_PERMISSION = booleanPreferencesKey("has_requested_mic_permission")
+        val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+        val SELECTED_DHIKR_ID = stringPreferencesKey("selected_dhikr_id")
+        val SELECTED_DHIKR_COUNT = intPreferencesKey("selected_dhikr_count")
     }
 
     val resumeStateFlow: Flow<ResumeState> = context.resumeDataStore.data.map { prefs ->
@@ -60,7 +69,15 @@ class ResumeDataStore(private val context: Context) {
             arabicFontSizeSp = prefs[Keys.ARABIC_FONT_SIZE_SP] ?: 31f,
             playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
             themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
-            hasRequestedMicPermission = prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] ?: false
+            hasRequestedMicPermission = prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] ?: false,
+            autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: false
+        )
+    }
+
+    val dhikrStateFlow: Flow<SavedDhikrState> = context.resumeDataStore.data.map { prefs ->
+        SavedDhikrState(
+            dhikrId = prefs[Keys.SELECTED_DHIKR_ID] ?: "tasbih_zahra",
+            count = (prefs[Keys.SELECTED_DHIKR_COUNT] ?: 0).coerceAtLeast(0)
         )
     }
 
@@ -117,6 +134,19 @@ class ResumeDataStore(private val context: Context) {
     suspend fun markMicPermissionRequested() {
         context.resumeDataStore.edit { prefs ->
             prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] = true
+        }
+    }
+
+    suspend fun saveAutoPlayNext(enabled: Boolean) {
+        context.resumeDataStore.edit { prefs ->
+            prefs[Keys.AUTO_PLAY_NEXT] = enabled
+        }
+    }
+
+    suspend fun saveDhikrState(dhikrId: String, count: Int) {
+        context.resumeDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_DHIKR_ID] = dhikrId
+            prefs[Keys.SELECTED_DHIKR_COUNT] = count.coerceAtLeast(0)
         }
     }
 }

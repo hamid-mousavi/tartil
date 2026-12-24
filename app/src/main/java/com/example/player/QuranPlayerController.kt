@@ -94,6 +94,9 @@ class QuranPlayerController(context: Context) {
     private val _activeSessionRestored = MutableSharedFlow<PlayerSnapshot>(extraBufferCapacity = 1)
     val activeSessionRestored: SharedFlow<PlayerSnapshot> = _activeSessionRestored.asSharedFlow()
 
+    private val _playbackEndedEvents = MutableSharedFlow<PlayerSnapshot>(extraBufferCapacity = 1)
+    val playbackEndedEvents: SharedFlow<PlayerSnapshot> = _playbackEndedEvents.asSharedFlow()
+
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
@@ -109,6 +112,7 @@ class QuranPlayerController(context: Context) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val duration = mediaController?.duration?.takeIf { it > 0L } ?: _state.value.durationMs
             if (playbackState == Player.STATE_ENDED) {
+                val endedSnapshot = _state.value
                 stopPolling()
                 mediaController?.pause()
                 mediaController?.seekTo(0L)
@@ -120,6 +124,7 @@ class QuranPlayerController(context: Context) {
                         durationMs = duration
                     )
                 }
+                _playbackEndedEvents.tryEmit(endedSnapshot)
                 return
             }
 

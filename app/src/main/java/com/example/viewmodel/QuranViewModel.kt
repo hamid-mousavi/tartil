@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.DailyDhikrCatalog
+import com.example.data.DailyDhikrItem
 import com.example.data.DuaCatalog
 import com.example.data.DuaInfo
 import com.example.data.QuranTextCatalog
@@ -26,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.ceil
 
 sealed interface VoiceSearchUiState {
     data object Idle : VoiceSearchUiState
@@ -102,7 +106,18 @@ data class QuranUiState(
     val downloadingDuaProgressById: Map<Int, Float> = emptyMap(),
     val isRepeatDuaPhraseEnabled: Boolean = false,
     val repeatedDuaPhraseIndex: Int? = null,
-    val isOfflineErrorForDua: Boolean = false
+    val isOfflineErrorForDua: Boolean = false,
+    // Convenience & Ergonomics
+    val isAutoPlayNextEnabled: Boolean = false,
+    val sleepTimerMinutes: Int? = null,
+    val sleepTimerRemainingMinutes: Int? = null,
+    // Daily Dhikr & Tasbih
+    val dailyDhikrs: List<DailyDhikrItem> = DailyDhikrCatalog.items,
+    val selectedDhikr: DailyDhikrItem = DailyDhikrCatalog.items.first(),
+    val todayWeekdayDhikr: DailyDhikrItem = DailyDhikrCatalog.getTodayWeekdayDhikr(),
+    val selectedDhikrCount: Int = 0,
+    val speakingDhikrId: String? = null,
+    val isDhikrGuideSpeaking: Boolean = false
 )
 
 class QuranViewModel(application: Application) : AndroidViewModel(application) {
@@ -128,11 +143,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val lastSavedDuaPhraseIndexFlow = MutableStateFlow(1)
     private val repeatVerseTargetFlow = MutableStateFlow<Int?>(null)
     private val repeatDuaPhraseTargetFlow = MutableStateFlow<Int?>(null)
+    private val sleepTimerMinutesFlow = MutableStateFlow<Int?>(null)
+    private val sleepTimerRemainingSecondsFlow = MutableStateFlow<Int?>(null)
+    private val selectedDhikrIdFlow = MutableStateFlow(DailyDhikrCatalog.items.first().id)
+    private val selectedDhikrCountFlow = MutableStateFlow(0)
     private val voiceSearchUiStateFlow = MutableStateFlow<VoiceSearchUiState>(VoiceSearchUiState.Idle)
     private val _voiceAutoOpenSurahEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     val voiceAutoOpenSurahEvents: SharedFlow<Int> = _voiceAutoOpenSurahEvents.asSharedFlow()
 
     private var voiceSessionJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var voiceSessionToken = 0L
 
     private var lastPersistedTimestampMs = 0L
@@ -203,12 +223,35 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         PrefsSnapshot(accessPrefs, repeatVerse, fallbackPos, loadedTimings, promptState)
     }
 
+    private val dhikrBaseFlow = combine(
+        selectedDhikrIdFlow,
+        selectedDhikrCountFlow,
+        promptPlayer.activeDhikrSpeakerId
+    ) { dhikrId, count, speakingDhikrId ->
+        Triple(dhikrId, count, speakingDhikrId)
+    }
+
+    private val sleepAndDhikrFlow = combine(
+        sleepTimerMinutesFlow,
+        sleepTimerRemainingSecondsFlow,
+        dhikrBaseFlow
+    ) { sleepMins, sleepRemSecs, dhikrTriple ->
+        SleepAndDhikrSnapshot(
+            sleepTimerMinutes = sleepMins,
+            sleepTimerRemainingSeconds = sleepRemSecs,
+            selectedDhikrId = dhikrTriple.first,
+            selectedDhikrCount = dhikrTriple.second,
+            speakingDhikrId = dhikrTriple.third
+        )
+    }
+
     val uiState: StateFlow<QuranUiState> = combine(
         playbackAndSelectionFlow,
         duaSelectionFlow,
         downloadStateFlow,
-        prefsFlow
-    ) { sel, duaSel, dl, prefs ->
+        prefsFlow,
+        sleepAndDhikrFlow
+    ) { sel, duaSel, dl, prefs, extra ->
         val surah = QuranTextCatalog.getSurahById(sel.surahId)
         val reciter = ReciterCatalog.getById(sel.reciterId)
         val isQuranPlayerActive = sel.player.contentMode == AudioContentMode.QURAN
@@ -422,7 +465,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             downloadingDuaProgressById = progressByDuaId,
             isRepeatDuaPhraseEnabled = loopTargetDuaPhrase != null,
             repeatedDuaPhraseIndex = loopTargetDuaPhrase,
-            isOfflineErrorForDua = isOfflineForDua
+            isOfflineErrorForDua = isOfflineForDua,
+            isAutoPlayNextEnabled = prefs.accessPrefs.autoPlayNextEnabled,
+            sleepTimerMinutes = extra.sleepTimerMinutes,
+            sleepTimerRemainingMinutes = extra.sleepTimerRemainingSeconds?.let { secs ->
+                if (secs > 0) ceil(secs / 60.0).toInt().coerceAtLeast(1) else null
+            },
+            dailyDhikrs = DailyDhikrCatalog.items,
+            selectedDhikr = DailyDhikrCatalog.getById(extra.selectedDhikrId),
+            todayWeekdayDhikr = DailyDhikrCatalog.getTodayWeekdayDhikr(),
+            selectedDhikrCount = extra.selectedDhikrCount,
+            speakingDhikrId = extra.speakingDhikrId,
+            isDhikrGuideSpeaking = prefs.promptState.activePromptKey == PROMPT_GUIDE_DHIKR
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, QuranUiState())
 
@@ -446,6 +500,26 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         viewModelScope.launch {
+            playerController.playbackEndedEvents.collect { ended ->
+                if (!uiState.value.isAutoPlayNextEnabled) return@collect
+                when (ended.contentMode) {
+                    AudioContentMode.QURAN -> {
+                        if (repeatVerseTargetFlow.value == null) {
+                            val nextId = QuranTextCatalog.getNextSurahId(ended.surahId)
+                            onSelectSurah(nextId, autoPlay = true)
+                        }
+                    }
+                    AudioContentMode.DUA -> {
+                        if (repeatDuaPhraseTargetFlow.value == null) {
+                            val nextId = DuaCatalog.getNextDuaId(ended.duaId)
+                            onSelectDua(nextId, autoPlay = true)
+                        }
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
             val allSurahs = QuranTextCatalog.ensureLoaded(getApplication())
             surahsFlow.value = allSurahs
             corpusReadyFlow.value = true
@@ -456,6 +530,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
             val saved = resumeDataStore.resumeStateFlow.first()
             val savedDua = resumeDataStore.duaResumeStateFlow.first()
+            val savedDhikr = resumeDataStore.dhikrStateFlow.first()
             val resolvedReciter = ReciterCatalog.getById(saved.reciterId)
             val accessPrefs = resumeDataStore.accessibilityPrefsFlow.first()
 
@@ -467,6 +542,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             selectedDuaIdFlow.value = DuaCatalog.getDuaById(savedDua.duaId).id
             lastSavedDuaPositionMsFlow.value = savedDua.positionMs
             lastSavedDuaPhraseIndexFlow.value = savedDua.phraseIndex
+
+            selectedDhikrIdFlow.value = DailyDhikrCatalog.getById(savedDhikr.dhikrId).id
+            selectedDhikrCountFlow.value = savedDhikr.count
 
             playerController.setPlaybackSpeed(accessPrefs.playbackSpeed)
 
@@ -937,6 +1015,106 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         promptPlayer.playPrompt(if (enableRepeat) PROMPT_REPEAT_ON else PROMPT_REPEAT_OFF)
     }
 
+    fun onToggleAutoPlayNext() {
+        val nextEnabled = !uiState.value.isAutoPlayNextEnabled
+        viewModelScope.launch { resumeDataStore.saveAutoPlayNext(nextEnabled) }
+        promptPlayer.playPrompt(if (nextEnabled) PROMPT_AUTO_NEXT_ON else PROMPT_AUTO_NEXT_OFF)
+    }
+
+    fun onCycleSleepTimer() {
+        val nextMinutes = when (sleepTimerMinutesFlow.value) {
+            null -> 15
+            15 -> 30
+            else -> null
+        }
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerMinutesFlow.value = nextMinutes
+        if (nextMinutes == null) {
+            sleepTimerRemainingSecondsFlow.value = null
+            promptPlayer.playPrompt(PROMPT_SLEEP_OFF)
+            return
+        }
+
+        val totalSeconds = nextMinutes * 60
+        sleepTimerRemainingSecondsFlow.value = totalSeconds
+        promptPlayer.playPrompt(if (nextMinutes == 15) PROMPT_SLEEP_15 else PROMPT_SLEEP_30)
+
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = totalSeconds
+            while (remaining > 0) {
+                delay(1000L)
+                remaining--
+                sleepTimerRemainingSecondsFlow.value = remaining
+            }
+            sleepTimerMinutesFlow.value = null
+            sleepTimerRemainingSecondsFlow.value = null
+            pauseAnyActivePlayback()
+        }
+    }
+
+    fun onAnnounceTouchLock(isLocked: Boolean) {
+        promptPlayer.playPrompt(if (isLocked) PROMPT_TOUCH_LOCK_ON else PROMPT_TOUCH_LOCK_OFF)
+    }
+
+    fun onPlayDhikrGuide() {
+        pauseAnyActivePlayback()
+        promptPlayer.playPrompt(PROMPT_GUIDE_DHIKR)
+    }
+
+    fun onSelectDailyDhikr(dhikrId: String) {
+        val item = DailyDhikrCatalog.getById(dhikrId)
+        val sameItem = selectedDhikrIdFlow.value == item.id
+        val nextCount = if (sameItem) selectedDhikrCountFlow.value else 0
+        selectedDhikrIdFlow.value = item.id
+        selectedDhikrCountFlow.value = nextCount
+        viewModelScope.launch {
+            resumeDataStore.saveDhikrState(item.id, nextCount)
+        }
+    }
+
+    fun onIncrementDailyDhikr() {
+        val item = uiState.value.selectedDhikr
+        val current = selectedDhikrCountFlow.value
+        val nextCount = if (current >= item.targetCount) 1 else current + 1
+        selectedDhikrCountFlow.value = nextCount
+        if (nextCount == item.targetCount) {
+            promptPlayer.playPrompt(PROMPT_DHIKR_COMPLETED)
+        }
+        viewModelScope.launch {
+            resumeDataStore.saveDhikrState(item.id, nextCount)
+        }
+    }
+
+    fun onResetDailyDhikr() {
+        val item = uiState.value.selectedDhikr
+        selectedDhikrCountFlow.value = 0
+        viewModelScope.launch {
+            resumeDataStore.saveDhikrState(item.id, 0)
+        }
+    }
+
+    fun onPlayDailyDhikr(dhikrId: String) {
+        pauseAnyActivePlayback()
+        val item = DailyDhikrCatalog.getById(dhikrId)
+        val activeStage = DailyDhikrCatalog.resolveActiveStage(item, selectedDhikrCountFlow.value)
+        val spokenPersian = if (item.id == selectedDhikrIdFlow.value) {
+            activeStage.persianReading
+        } else {
+            item.persianReading
+        }
+        val spokenArabic = if (item.id == selectedDhikrIdFlow.value) {
+            activeStage.arabicText
+        } else {
+            item.arabicText
+        }
+        promptPlayer.playDhikr(
+            dhikrId = item.id,
+            spokenPersianText = spokenPersian,
+            spokenArabicText = spokenArabic
+        )
+    }
+
     fun onCycleThemeMode() {
         val modes = listOf("SYSTEM", "LIGHT", "DARK")
         val idx = modes.indexOf(uiState.value.themeMode)
@@ -1121,6 +1299,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             saveCurrentPositionNow()
         }
+        sleepTimerJob?.cancel()
         voiceSessionJob?.cancel()
         voskRecognizer.release()
         promptPlayer.release()
@@ -1176,6 +1355,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val promptState: PromptStateSnapshot
     )
 
+    private data class SleepAndDhikrSnapshot(
+        val sleepTimerMinutes: Int?,
+        val sleepTimerRemainingSeconds: Int?,
+        val selectedDhikrId: String,
+        val selectedDhikrCount: Int,
+        val speakingDhikrId: String?
+    )
+
     companion object {
         val FAVORITE_SURAH_IDS = listOf(36, 55, 56, 67)
         const val SLOW_PLAYBACK_SPEED = 0.78f
@@ -1183,10 +1370,19 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
         const val PROMPT_GUIDE_HOME = "guide_home"
         const val PROMPT_GUIDE_DUA_HOME = "guide_dua_home"
+        const val PROMPT_GUIDE_DHIKR = "guide_dhikr"
         const val PROMPT_SLOW_ON = "slow_on"
         const val PROMPT_SLOW_OFF = "slow_off"
         const val PROMPT_REPEAT_ON = "repeat_on"
         const val PROMPT_REPEAT_OFF = "repeat_off"
+        const val PROMPT_AUTO_NEXT_ON = "auto_next_on"
+        const val PROMPT_AUTO_NEXT_OFF = "auto_next_off"
+        const val PROMPT_SLEEP_15 = "sleep_timer_15"
+        const val PROMPT_SLEEP_30 = "sleep_timer_30"
+        const val PROMPT_SLEEP_OFF = "sleep_timer_off"
+        const val PROMPT_TOUCH_LOCK_ON = "touch_lock_on"
+        const val PROMPT_TOUCH_LOCK_OFF = "touch_lock_off"
+        const val PROMPT_DHIKR_COMPLETED = "dhikr_completed"
         const val PROMPT_VOICE_LISTEN = "voice_listen"
         const val PROMPT_VOICE_NOT_FOUND = "voice_not_found"
         const val PROMPT_VOICE_CHOOSE_OPTION = "voice_choose_option"

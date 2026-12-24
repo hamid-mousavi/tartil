@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
@@ -77,6 +78,7 @@ fun DuaHomeScreen(
     onOpenDuaList: () -> Unit,
     onSelectFavoriteDua: (Int) -> Unit,
     onPlayDuaName: (Int) -> Unit,
+    onOpenDailyDhikr: () -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -211,6 +213,22 @@ fun DuaHomeScreen(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     showFavoritesSheet = true
+                }
+            )
+
+            DuaHomeActionCard(
+                title = stringResource(R.string.daily_dhikr_title),
+                subtitle = state.todayWeekdayDhikr.title,
+                icon = Icons.Rounded.Spa,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                iconTint = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                testTag = "dua_home_daily_dhikr_button",
+                accessibilityText = "ذکرهای روزانه و تسبیحات، ${state.todayWeekdayDhikr.title}",
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onOpenDailyDhikr()
                 }
             )
 

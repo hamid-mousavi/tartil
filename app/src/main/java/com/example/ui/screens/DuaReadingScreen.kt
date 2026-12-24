@@ -23,9 +23,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -101,6 +106,9 @@ fun DuaReadingScreen(
     onDecreaseFontSize: () -> Unit,
     onToggleSlowMode: () -> Unit,
     onToggleRepeatPhrase: () -> Unit,
+    onToggleAutoPlayNext: () -> Unit = {},
+    onCycleSleepTimer: () -> Unit = {},
+    onAnnounceTouchLock: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -112,9 +120,12 @@ fun DuaReadingScreen(
     val zoomTint = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else OnWarmAmberContainer
 
     var showPlaybackSheet by rememberSaveable { mutableStateOf(false) }
+    var showHeaderToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var isTouchLocked by rememberSaveable { mutableStateOf(false) }
 
-    DisposableEffect(view, state.isDuaPlaying) {
-        view.keepScreenOn = state.isDuaPlaying
+    val keepAwake = state.isDuaPlaying || state.isDuaBuffering
+    DisposableEffect(view, keepAwake) {
+        view.keepScreenOn = keepAwake
         onDispose {
             view.keepScreenOn = false
         }
@@ -140,125 +151,132 @@ fun DuaReadingScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+            if (isTouchLocked) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isTouchLocked = false
+                        onAnnounceTouchLock(false)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("dua_reading_touch_unlock_button"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNavigateHome()
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 56.dp)
-                            .semantics {
-                                contentDescription = "بازگشت به صفحه خانه ادعیه"
-                            }
-                            .testTag("dua_reading_home_button"),
-                        shape = CircleShape,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Home,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.home_button),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.touch_lock_banner),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
 
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenDuaList()
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 56.dp)
-                            .semantics {
-                                contentDescription = "${dua.persianTitle}، برای انتخاب دعای دیگر لمس کنید"
-                            }
-                            .testTag("dua_reading_picker_button"),
-                        shape = CircleShape,
-                        color = Color.Transparent
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = dua.persianTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowDropDown,
-                                contentDescription = stringResource(R.string.open_dua_list_cd),
-                                modifier = Modifier.size(24.dp)
-                            )
+            // Single-row Header: Home button + Dua title▾ dropdown trigger + Three-dot tools chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNavigateHome()
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .heightIn(min = 56.dp)
+                        .semantics {
+                            contentDescription = "بازگشت به صفحه خانه ادعیه"
                         }
+                        .testTag("dua_reading_home_button"),
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.home_button),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenDuaList()
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .semantics {
+                            contentDescription = "${dua.persianTitle}، برای انتخاب دعای دیگر لمس کنید"
+                        }
+                        .testTag("dua_reading_picker_button"),
+                    shape = CircleShape,
+                    color = Color.Transparent
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = dua.persianTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = stringResource(R.string.open_dua_list_cd),
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showHeaderToolsSheet = true
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .semantics {
+                            contentDescription = "اندازه متن و قفل صفحه"
+                        }
+                        .testTag("dua_reading_header_menu_button"),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 ) {
-                    FilledIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onIncreaseFontSize()
-                        },
-                        enabled = state.arabicFontSizeSp < 43.5f,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("dua_reading_font_increase_button"),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = zoomBg,
-                            contentColor = zoomTint
-                        )
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.ZoomIn,
-                            contentDescription = stringResource(R.string.font_increase_cd),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    FilledIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDecreaseFontSize()
-                        },
-                        enabled = state.arabicFontSizeSp > 26.5f,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("dua_reading_font_decrease_button"),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = zoomBg,
-                            contentColor = zoomTint
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ZoomOut,
-                            contentDescription = stringResource(R.string.font_decrease_cd),
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.reading_tools_menu_cd),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -339,10 +357,13 @@ fun DuaReadingScreen(
                             fontSizeSp = state.arabicFontSizeSp,
                             isActive = isActive,
                             isRepeated = isRepeated,
+                            isTouchLocked = isTouchLocked,
                             hasPhraseTiming = dua.hasPhraseTiming,
                             onTap = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onTapPhrase(phrase.index)
+                                if (!isTouchLocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapPhrase(phrase.index)
+                                }
                             }
                         )
                     }
@@ -350,7 +371,9 @@ fun DuaReadingScreen(
             }
 
             val hasAnyPlaybackSettingActive = state.isSlowModeEnabled ||
-                (dua.hasPhraseTiming && state.isRepeatDuaPhraseEnabled)
+                (dua.hasPhraseTiming && state.isRepeatDuaPhraseEnabled) ||
+                state.isAutoPlayNextEnabled ||
+                state.sleepTimerRemainingMinutes != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -367,6 +390,7 @@ fun DuaReadingScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPreviousDua()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .testTag("dua_reading_prev_button"),
@@ -388,6 +412,7 @@ fun DuaReadingScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onTogglePlayPause()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .width(88.dp)
                             .height(68.dp)
@@ -428,6 +453,7 @@ fun DuaReadingScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onNextDua()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .testTag("dua_reading_next_button"),
@@ -453,6 +479,7 @@ fun DuaReadingScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showPlaybackSheet = true
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .semantics {
@@ -500,6 +527,22 @@ fun DuaReadingScreen(
         }
     }
 
+    if (showHeaderToolsSheet) {
+        DuaReadingToolsSheet(
+            arabicFontSizeSp = state.arabicFontSizeSp,
+            zoomBg = zoomBg,
+            zoomTint = zoomTint,
+            onIncreaseFontSize = onIncreaseFontSize,
+            onDecreaseFontSize = onDecreaseFontSize,
+            onLockTouch = {
+                isTouchLocked = true
+                showHeaderToolsSheet = false
+                onAnnounceTouchLock(true)
+            },
+            onDismiss = { showHeaderToolsSheet = false }
+        )
+    }
+
     if (showPlaybackSheet) {
         DuaPlaybackSettingsSheet(
             isSlowModeEnabled = state.isSlowModeEnabled,
@@ -508,8 +551,12 @@ fun DuaReadingScreen(
             repeatedPhraseDisplayNumber = dua.phrases
                 .firstOrNull { it.index == state.repeatedDuaPhraseIndex }
                 ?.displayNumber,
+            isAutoPlayNextEnabled = state.isAutoPlayNextEnabled,
+            sleepTimerRemainingMinutes = state.sleepTimerRemainingMinutes,
             onToggleSlowMode = onToggleSlowMode,
             onToggleRepeatPhrase = onToggleRepeatPhrase,
+            onToggleAutoPlayNext = onToggleAutoPlayNext,
+            onCycleSleepTimer = onCycleSleepTimer,
             onDismiss = { showPlaybackSheet = false }
         )
     }
@@ -521,6 +568,7 @@ private fun DuaPhraseBlock(
     fontSizeSp: Float,
     isActive: Boolean,
     isRepeated: Boolean,
+    isTouchLocked: Boolean,
     hasPhraseTiming: Boolean,
     onTap: () -> Unit
 ) {
@@ -532,6 +580,7 @@ private fun DuaPhraseBlock(
     if (phrase.isInstruction) {
         Surface(
             onClick = onTap,
+            enabled = !isTouchLocked,
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("dua_instruction_${phrase.index}"),
@@ -560,6 +609,7 @@ private fun DuaPhraseBlock(
 
     Surface(
         onClick = onTap,
+        enabled = !isTouchLocked,
         modifier = Modifier
             .fillMaxWidth()
             .then(
@@ -622,8 +672,12 @@ private fun DuaPlaybackSettingsSheet(
     hasPhraseTiming: Boolean,
     isRepeatPhraseEnabled: Boolean,
     repeatedPhraseDisplayNumber: Int?,
+    isAutoPlayNextEnabled: Boolean,
+    sleepTimerRemainingMinutes: Int?,
     onToggleSlowMode: () -> Unit,
     onToggleRepeatPhrase: () -> Unit,
+    onToggleAutoPlayNext: () -> Unit,
+    onCycleSleepTimer: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -666,6 +720,7 @@ private fun DuaPlaybackSettingsSheet(
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -758,6 +813,262 @@ private fun DuaPlaybackSettingsSheet(
                         }
                     }
                 }
+
+                // Auto-play next Dua toggle
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleAutoPlayNext()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("dua_sheet_auto_next_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (isAutoPlayNextEnabled) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (isAutoPlayNextEnabled) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.auto_next_label),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // Sleep timer cycle button
+                val sleepActive = sleepTimerRemainingMinutes != null
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCycleSleepTimer()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("dua_sheet_sleep_timer_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (sleepActive) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (sleepActive) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = if (sleepTimerRemainingMinutes != null) {
+                                "${toArabicIndicDigitsDua(sleepTimerRemainingMinutes)} دقیقه"
+                            } else {
+                                stringResource(R.string.sleep_timer_label)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun DuaReadingToolsSheet(
+    arabicFontSizeSp: Float,
+    zoomBg: Color,
+    zoomTint: Color,
+    onIncreaseFontSize: () -> Unit,
+    onDecreaseFontSize: () -> Unit,
+    onLockTouch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.reading_tools_sheet_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .testTag("dua_reading_tools_sheet_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_label),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onIncreaseFontSize()
+                    },
+                    enabled = arabicFontSizeSp < 43.5f,
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("dua_reading_font_increase_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = stringResource(R.string.font_increase_cd),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.font_increase_short),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDecreaseFontSize()
+                    },
+                    enabled = arabicFontSizeSp > 26.5f,
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("dua_reading_font_decrease_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomOut,
+                            contentDescription = stringResource(R.string.font_decrease_cd),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.font_decrease_short),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLockTouch()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .testTag("dua_reading_touch_lock_button"),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LockOpen,
+                    contentDescription = stringResource(R.string.touch_lock_enable_cd),
+                    modifier = Modifier.size(30.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.touch_lock_button_label),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))

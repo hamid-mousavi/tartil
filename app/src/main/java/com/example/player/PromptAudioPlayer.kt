@@ -40,6 +40,9 @@ class PromptAudioPlayer(context: Context) {
     private val _activeDuaSpeakerId = MutableStateFlow<Int?>(null)
     val activeDuaSpeakerId: StateFlow<Int?> = _activeDuaSpeakerId.asStateFlow()
 
+    private val _activeDhikrSpeakerId = MutableStateFlow<String?>(null)
+    val activeDhikrSpeakerId: StateFlow<String?> = _activeDhikrSpeakerId.asStateFlow()
+
     private val _showHomeGuideDialog = MutableStateFlow(false)
     val showHomeGuideDialog: StateFlow<Boolean> = _showHomeGuideDialog.asStateFlow()
 
@@ -52,6 +55,14 @@ class PromptAudioPlayer(context: Context) {
 
     private val surahNameAssetSet: Set<String> by lazy {
         runCatching { appContext.assets.list("surah_names")?.toSet() }.getOrNull().orEmpty()
+    }
+
+    private val duaNameAssetSet: Set<String> by lazy {
+        runCatching { appContext.assets.list("dua_names")?.toSet() }.getOrNull().orEmpty()
+    }
+
+    private val dhikrAssetSet: Set<String> by lazy {
+        runCatching { appContext.assets.list("dhikr")?.toSet() }.getOrNull().orEmpty()
     }
 
     init {
@@ -170,6 +181,19 @@ class PromptAudioPlayer(context: Context) {
             return
         }
 
+        val padded = duaId.toString().padStart(2, '0')
+        val fileName = findMatchingAsset(duaNameAssetSet, padded)
+        if (fileName != null) {
+            playAsset(
+                assetPath = "dua_names/$fileName",
+                promptKey = null,
+                surahId = null,
+                duaId = duaId,
+                onComplete = onComplete
+            )
+            return
+        }
+
         runWithTts {
             val spokePersian = speakText(
                 text = persianTitle,
@@ -188,6 +212,60 @@ class PromptAudioPlayer(context: Context) {
                     promptKey = null,
                     surahId = null,
                     duaId = duaId,
+                    onComplete = onComplete
+                )
+            } else {
+                false
+            }
+            if (!spokeArabic) {
+                _ttsUnavailablePrompt.value = true
+                onComplete?.let { cb -> mainHandler.post { cb() } }
+            }
+        }
+    }
+
+    fun playDhikr(
+        dhikrId: String,
+        spokenPersianText: String,
+        spokenArabicText: String,
+        onComplete: (() -> Unit)? = null
+    ) {
+        if (_activeDhikrSpeakerId.value == dhikrId) {
+            stop()
+            onComplete?.invoke()
+            return
+        }
+
+        val fileName = findMatchingAsset(dhikrAssetSet, dhikrId)
+        if (fileName != null) {
+            playAsset(
+                assetPath = "dhikr/$fileName",
+                promptKey = null,
+                surahId = null,
+                dhikrId = dhikrId,
+                onComplete = onComplete
+            )
+            return
+        }
+
+        runWithTts {
+            val spokePersian = speakText(
+                text = spokenPersianText,
+                preferredLocales = PERSIAN_LOCALES,
+                promptKey = null,
+                surahId = null,
+                dhikrId = dhikrId,
+                onComplete = onComplete
+            )
+            if (spokePersian) return@runWithTts
+
+            val spokeArabic = if (spokenArabicText.isNotBlank()) {
+                speakText(
+                    text = spokenArabicText,
+                    preferredLocales = ARABIC_LOCALES,
+                    promptKey = null,
+                    surahId = null,
+                    dhikrId = dhikrId,
                     onComplete = onComplete
                 )
             } else {
@@ -276,6 +354,7 @@ class PromptAudioPlayer(context: Context) {
         promptKey: String?,
         surahId: Int?,
         duaId: Int? = null,
+        dhikrId: String? = null,
         onComplete: (() -> Unit)?
     ): Boolean {
         val tts = textToSpeech
@@ -296,12 +375,13 @@ class PromptAudioPlayer(context: Context) {
             return false
         }
 
-        val utteranceId = "tartil_${promptKey ?: surahId?.let { "surah_$it" } ?: "dua_$duaId"}_${System.currentTimeMillis()}"
+        val utteranceId = "tartil_${promptKey ?: surahId?.let { "surah_$it" } ?: duaId?.let { "dua_$it" } ?: "dhikr_$dhikrId"}_${System.currentTimeMillis()}"
         activeUtteranceId = utteranceId
         activeCompletionCallback = onComplete
         _activePromptKey.value = promptKey
         _activeSurahSpeakerId.value = surahId
         _activeDuaSpeakerId.value = duaId
+        _activeDhikrSpeakerId.value = dhikrId
 
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
@@ -331,11 +411,15 @@ class PromptAudioPlayer(context: Context) {
         assetPath: String,
         promptKey: String?,
         surahId: Int?,
+        duaId: Int? = null,
+        dhikrId: String? = null,
         onComplete: (() -> Unit)?
     ) {
         stop()
         _activePromptKey.value = promptKey
         _activeSurahSpeakerId.value = surahId
+        _activeDuaSpeakerId.value = duaId
+        _activeDhikrSpeakerId.value = dhikrId
         activeCompletionCallback = onComplete
 
         val started = runCatching {
@@ -394,6 +478,7 @@ class PromptAudioPlayer(context: Context) {
         _activePromptKey.value = null
         _activeSurahSpeakerId.value = null
         _activeDuaSpeakerId.value = null
+        _activeDhikrSpeakerId.value = null
     }
 
     fun stop() {
@@ -459,7 +544,16 @@ class PromptAudioPlayer(context: Context) {
             "voice_not_found" to "چیزی شنیده نشد، دوباره بگویید",
             "voice_choose_option" to "کدام سوره را می‌خواهید؟ یکی را انتخاب کنید",
             "mic_permission_explain" to "برای پیدا کردن سوره با صدا، اجازه میکروفون را تأیید کنید",
-            "no_internet" to "اینترنت وصل نیست"
+            "no_internet" to "اینترنت وصل نیست",
+            "auto_next_on" to "ادامه خودکار به سوره بعدی روشن شد",
+            "auto_next_off" to "ادامه خودکار خاموش شد",
+            "sleep_timer_15" to "تایمر خواب روی ۱۵ دقیقه تنظیم شد",
+            "sleep_timer_30" to "تایمر خواب روی ۳۰ دقیقه تنظیم شد",
+            "sleep_timer_off" to "تایمر خواب خاموش شد",
+            "touch_lock_on" to "قفل لمس صفحه روشن شد",
+            "touch_lock_off" to "قفل لمس صفحه باز شد",
+            "guide_dhikr" to "بخش ذکرهای روزانه و تسبیحات. برای شمردن هر ذکر، روی دایره بزرگ وسط صفحه بزنید.",
+            "dhikr_completed" to "ذکر کامل شد، قبول باشد"
         )
     }
 }

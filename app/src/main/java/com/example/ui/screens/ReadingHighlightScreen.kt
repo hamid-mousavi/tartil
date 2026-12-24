@@ -25,9 +25,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
@@ -106,6 +111,9 @@ fun ReadingHighlightScreen(
     onDecreaseFontSize: () -> Unit,
     onToggleSlowMode: () -> Unit,
     onToggleRepeatVerse: () -> Unit,
+    onToggleAutoPlayNext: () -> Unit = {},
+    onCycleSleepTimer: () -> Unit = {},
+    onAnnounceTouchLock: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -118,10 +126,13 @@ fun ReadingHighlightScreen(
     val zoomTint = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else OnWarmAmberContainer
 
     var showPlaybackSheet by rememberSaveable { mutableStateOf(false) }
+    var showHeaderToolsSheet by rememberSaveable { mutableStateOf(false) }
+    var isTouchLocked by rememberSaveable { mutableStateOf(false) }
 
-    // Keep screen awake during active Quran recitation
-    DisposableEffect(view, state.isPlaying) {
-        view.keepScreenOn = state.isPlaying
+    // Keep screen awake during active Quran recitation or buffering
+    val keepAwake = state.isPlaying || state.isBuffering
+    DisposableEffect(view, keepAwake) {
+        view.keepScreenOn = keepAwake
         onDispose {
             view.keepScreenOn = false
         }
@@ -147,126 +158,132 @@ fun ReadingHighlightScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Header: Home button + Surah name▾ dropdown trigger + ZoomIn/ZoomOut buttons
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+            if (isTouchLocked) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        isTouchLocked = false
+                        onAnnounceTouchLock(false)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("reading_touch_unlock_button"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onNavigateHome()
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 56.dp)
-                            .semantics {
-                                contentDescription = "بازگشت به صفحه خانه"
-                            }
-                            .testTag("reading_home_button"),
-                        shape = CircleShape,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Home,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.home_button),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.touch_lock_banner),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
 
-                    Surface(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenSurahList()
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 56.dp)
-                            .semantics {
-                                contentDescription = "سوره $shortSurahName، برای انتخاب سوره دیگر لمس کنید"
-                            }
-                            .testTag("reading_surah_picker_button"),
-                        shape = CircleShape,
-                        color = Color.Transparent
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "سوره $shortSurahName",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowDropDown,
-                                contentDescription = stringResource(R.string.open_surah_list_cd),
-                                modifier = Modifier.size(24.dp)
-                            )
+            // Single-row Header: Home button + Surah name▾ dropdown trigger + Three-dot tools chip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onNavigateHome()
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .heightIn(min = 56.dp)
+                        .semantics {
+                            contentDescription = "بازگشت به صفحه خانه"
                         }
+                        .testTag("reading_home_button"),
+                    shape = CircleShape,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Home,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.home_button),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenSurahList()
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 56.dp)
+                        .semantics {
+                            contentDescription = "سوره $shortSurahName، برای انتخاب سوره دیگر لمس کنید"
+                        }
+                        .testTag("reading_surah_picker_button"),
+                    shape = CircleShape,
+                    color = Color.Transparent
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "سوره $shortSurahName",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowDropDown,
+                            contentDescription = stringResource(R.string.open_surah_list_cd),
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showHeaderToolsSheet = true
+                    },
+                    enabled = !isTouchLocked,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .semantics {
+                            contentDescription = "اندازه متن و قفل صفحه"
+                        }
+                        .testTag("reading_header_menu_button"),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 ) {
-                    FilledIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onIncreaseFontSize()
-                        },
-                        enabled = state.arabicFontSizeSp < 43.5f,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("reading_font_increase_button"),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = zoomBg,
-                            contentColor = zoomTint
-                        )
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.ZoomIn,
-                            contentDescription = stringResource(R.string.font_increase_cd),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    FilledIconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onDecreaseFontSize()
-                        },
-                        enabled = state.arabicFontSizeSp > 26.5f,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .testTag("reading_font_decrease_button"),
-                        shape = CircleShape,
-                        colors = IconButtonDefaults.filledIconButtonColors(
-                            containerColor = zoomBg,
-                            contentColor = zoomTint
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ZoomOut,
-                            contentDescription = stringResource(R.string.font_decrease_cd),
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.reading_tools_menu_cd),
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -316,15 +333,20 @@ fun ReadingHighlightScreen(
                             fontSizeSp = state.arabicFontSizeSp,
                             isVerseActive = isVerseActive,
                             isVerseRepeated = isVerseRepeated,
+                            isTouchLocked = isTouchLocked,
                             activeWordStartIndex = if (isVerseActive) state.activeWordStartIndex else -1,
                             activeWordEndIndex = if (isVerseActive) state.activeWordEndIndex else -1,
                             onTapVerse = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onTapVerse(verse.verseNumber)
+                                if (!isTouchLocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapVerse(verse.verseNumber)
+                                }
                             },
                             onTapWord = { wordIndex ->
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onTapWord(verse.verseNumber, wordIndex)
+                                if (!isTouchLocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapWord(verse.verseNumber, wordIndex)
+                                }
                             }
                         )
                     }
@@ -332,7 +354,10 @@ fun ReadingHighlightScreen(
             }
 
             // Bottom icon-only control row: Previous, Play/Pause (bigger center), Next, gap, Playback Settings
-            val hasAnyPlaybackSettingActive = state.isSlowModeEnabled || state.isRepeatVerseEnabled
+            val hasAnyPlaybackSettingActive = state.isSlowModeEnabled ||
+                state.isRepeatVerseEnabled ||
+                state.isAutoPlayNextEnabled ||
+                state.sleepTimerRemainingMinutes != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -351,6 +376,7 @@ fun ReadingHighlightScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onPreviousSurah()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .testTag("reading_prev_surah_button"),
@@ -373,6 +399,7 @@ fun ReadingHighlightScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onTogglePlayPause()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .width(88.dp)
                             .height(68.dp)
@@ -414,6 +441,7 @@ fun ReadingHighlightScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onNextSurah()
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .testTag("reading_next_surah_button"),
@@ -440,6 +468,7 @@ fun ReadingHighlightScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showPlaybackSheet = true
                         },
+                        enabled = !isTouchLocked,
                         modifier = Modifier
                             .size(64.dp)
                             .semantics {
@@ -487,13 +516,33 @@ fun ReadingHighlightScreen(
         }
     }
 
+    if (showHeaderToolsSheet) {
+        ReadingToolsSheet(
+            arabicFontSizeSp = state.arabicFontSizeSp,
+            zoomBg = zoomBg,
+            zoomTint = zoomTint,
+            onIncreaseFontSize = onIncreaseFontSize,
+            onDecreaseFontSize = onDecreaseFontSize,
+            onLockTouch = {
+                isTouchLocked = true
+                showHeaderToolsSheet = false
+                onAnnounceTouchLock(true)
+            },
+            onDismiss = { showHeaderToolsSheet = false }
+        )
+    }
+
     if (showPlaybackSheet) {
         PlaybackSettingsSheet(
             isSlowModeEnabled = state.isSlowModeEnabled,
             isRepeatVerseEnabled = state.isRepeatVerseEnabled,
             repeatedVerseNumber = state.repeatedVerseNumber,
+            isAutoPlayNextEnabled = state.isAutoPlayNextEnabled,
+            sleepTimerRemainingMinutes = state.sleepTimerRemainingMinutes,
             onToggleSlowMode = onToggleSlowMode,
             onToggleRepeatVerse = onToggleRepeatVerse,
+            onToggleAutoPlayNext = onToggleAutoPlayNext,
+            onCycleSleepTimer = onCycleSleepTimer,
             onDismiss = { showPlaybackSheet = false }
         )
     }
@@ -506,6 +555,7 @@ private fun VerseHighlightBlock(
     fontSizeSp: Float,
     isVerseActive: Boolean,
     isVerseRepeated: Boolean,
+    isTouchLocked: Boolean,
     activeWordStartIndex: Int,
     activeWordEndIndex: Int,
     onTapVerse: () -> Unit,
@@ -518,6 +568,7 @@ private fun VerseHighlightBlock(
 
     Surface(
         onClick = onTapVerse,
+        enabled = !isTouchLocked,
         modifier = Modifier
             .fillMaxWidth()
             .semantics {
@@ -550,6 +601,7 @@ private fun VerseHighlightBlock(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(
+                            enabled = !isTouchLocked,
                             onClickLabel = "پخش از کلمه $word"
                         ) { onTapWord(index) }
                         .then(
@@ -606,8 +658,12 @@ private fun PlaybackSettingsSheet(
     isSlowModeEnabled: Boolean,
     isRepeatVerseEnabled: Boolean,
     repeatedVerseNumber: Int?,
+    isAutoPlayNextEnabled: Boolean,
+    sleepTimerRemainingMinutes: Int?,
     onToggleSlowMode: () -> Unit,
     onToggleRepeatVerse: () -> Unit,
+    onToggleAutoPlayNext: () -> Unit,
+    onCycleSleepTimer: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -650,6 +706,7 @@ private fun PlaybackSettingsSheet(
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -756,6 +813,276 @@ private fun PlaybackSettingsSheet(
                         )
                     }
                 }
+
+                // Auto-play next Surah toggle
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleAutoPlayNext()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .semantics {
+                            contentDescription = if (isAutoPlayNextEnabled) {
+                                "ادامه خودکار روشن است، برای خاموش کردن لمس کنید"
+                            } else {
+                                "ادامه خودکار خاموش است، برای روشن کردن لمس کنید"
+                            }
+                        }
+                        .testTag("sheet_auto_next_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (isAutoPlayNextEnabled) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (isAutoPlayNextEnabled) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.auto_next_label),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                // Sleep timer cycle button (Off -> 15 -> 30 -> Off)
+                val sleepActive = sleepTimerRemainingMinutes != null
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onCycleSleepTimer()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .semantics {
+                            contentDescription = if (sleepTimerRemainingMinutes != null) {
+                                "تایمر خواب روشن است، $sleepTimerRemainingMinutes دقیقه مانده"
+                            } else {
+                                "تایمر خواب خاموش است، برای تنظیم پانزده یا سی دقیقه لمس کنید"
+                            }
+                        }
+                        .testTag("sheet_sleep_timer_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (sleepActive) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (sleepActive) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bedtime,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = if (sleepTimerRemainingMinutes != null) {
+                                "${toArabicIndicDigits(sleepTimerRemainingMinutes)} دقیقه"
+                            } else {
+                                stringResource(R.string.sleep_timer_label)
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ReadingToolsSheet(
+    arabicFontSizeSp: Float,
+    zoomBg: Color,
+    zoomTint: Color,
+    onIncreaseFontSize: () -> Unit,
+    onDecreaseFontSize: () -> Unit,
+    onLockTouch: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = LocalHapticFeedback.current
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.reading_tools_sheet_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .testTag("reading_tools_sheet_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_label),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = 2,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onIncreaseFontSize()
+                    },
+                    enabled = arabicFontSizeSp < 43.5f,
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("reading_font_increase_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = stringResource(R.string.font_increase_cd),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.font_increase_short),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDecreaseFontSize()
+                    },
+                    enabled = arabicFontSizeSp > 26.5f,
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("reading_font_decrease_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = zoomBg,
+                        contentColor = zoomTint
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomOut,
+                            contentDescription = stringResource(R.string.font_decrease_cd),
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.font_decrease_short),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLockTouch()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .testTag("reading_touch_lock_button"),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LockOpen,
+                    contentDescription = stringResource(R.string.touch_lock_enable_cd),
+                    modifier = Modifier.size(30.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.touch_lock_button_label),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
