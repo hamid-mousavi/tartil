@@ -1,75 +1,125 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DownloadForOffline
-import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.R
-import com.example.data.ReciterInfo
 import com.example.data.SurahInfo
-import com.example.ui.theme.OfflineBadgeBg
-import com.example.ui.theme.ScheherazadeQuranFontFamily
+import com.example.ui.theme.OnWarmAmberContainer
+import com.example.ui.theme.WarmAmberContainer
+import com.example.viewmodel.VoiceSearchUiState
+import com.example.voice.VoiceSurahMatcher
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SurahListScreen(
     surahs: List<SurahInfo>,
-    quickAccessSurahs: List<SurahInfo>,
-    reciters: List<ReciterInfo>,
-    selectedReciter: ReciterInfo,
-    offlineReadyCountByReciterId: Map<String, Int>,
     currentSurahId: Int,
-    bundledSurahIds: Set<Int>,
-    downloadedSurahIds: Set<Int>,
-    downloadProgressBySurahId: Map<Int, Float>,
-    onSelectReciter: (ReciterInfo) -> Unit,
+    speakingSurahId: Int?,
+    voiceSearchUiState: VoiceSearchUiState,
+    onNavigateHome: () -> Unit,
     onSelectSurah: (Int) -> Unit,
-    onDownloadSurah: (Int) -> Unit,
-    onRemoveSurahDownload: (Int) -> Unit,
-    onDownloadShortSurahsBatch: () -> Unit,
+    onPlaySurahName: (Int) -> Unit,
+    onVoiceSearchClicked: (hasMicPermission: Boolean) -> Unit,
+    onConfirmMicPermissionExplanation: () -> Unit,
+    onCancelMicPermissionExplanation: () -> Unit,
+    onMicPermissionResult: (Boolean) -> Unit,
+    onStopVoiceListening: () -> Unit,
+    onRetryVoiceSearch: () -> Unit,
+    onDismissVoiceCandidates: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val offlineReadyIds = bundledSurahIds + downloadedSurahIds
-    val allShortReady = (93..114).all { it in offlineReadyIds }
-    val anyShortDownloading = (93..114).any { it in downloadProgressBySurahId }
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val speakerBg = if (isDark) MaterialTheme.colorScheme.secondaryContainer else WarmAmberContainer
+    val speakerTint = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else OnWarmAmberContainer
+
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onMicPermissionResult(granted)
+    }
+
+    if (voiceSearchUiState !is VoiceSearchUiState.Idle) {
+        BackHandler {
+            when (voiceSearchUiState) {
+                is VoiceSearchUiState.Listening -> onStopVoiceListening()
+                is VoiceSearchUiState.MicPermissionExplanation -> onCancelMicPermissionExplanation()
+                is VoiceSearchUiState.AmbiguousCandidates -> onDismissVoiceCandidates()
+                is VoiceSearchUiState.Idle -> Unit
+            }
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -79,201 +129,91 @@ fun SurahListScreen(
             modifier = Modifier
                 .widthIn(max = 700.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "surah_list_header") {
-                Row(
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 2.dp),
+                        .padding(bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
                 ) {
                     Text(
-                        text = "انتخاب سوره",
-                        style = MaterialTheme.typography.headlineMedium
+                        text = stringResource(R.string.select_surah),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    Text(
-                        text = "${surahs.size} سوره",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
-            // Quick reciter selector so users can easily download Surahs for Minshawi & Abdul Basit
-            item(key = "surah_list_reciter_bar") {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp)
-                ) {
-                    items(items = reciters, key = { "chip_${it.id}" }) { reciter ->
-                        val selected = reciter.id == selectedReciter.id
-                        val readyCount = offlineReadyCountByReciterId[reciter.id] ?: 0
-                        val shortName = when (reciter.id) {
-                            "faqih" -> "الفقیه"
-                            "minshawi" -> "منشاوی"
-                            "abdulbasit" -> "عبدالباسط"
-                            else -> reciter.displayName
-                        }
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSelectReciter(reciter) },
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("surah_list_reciter_chip_${reciter.id}"),
-                            label = {
-                                Text(
-                                    text = "$shortName ($readyCount)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-                    }
-                }
-            }
-
-            if (quickAccessSurahs.isNotEmpty()) {
-                item(key = "quick_access_section") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.quick_access_surahs_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(vertical = 2.dp)
-                        ) {
-                            items(
-                                items = quickAccessSurahs,
-                                key = { "quick_${it.id}" }
-                            ) { quickSurah ->
-                                val isSelected = quickSurah.id == currentSurahId
-                                val isOfflineReady = quickSurah.id in offlineReadyIds
-                                Surface(
-                                    onClick = { onSelectSurah(quickSurah.id) },
-                                    modifier = Modifier
-                                        .widthIn(min = 132.dp)
-                                        .testTag("quick_surah_${quickSurah.id}"),
-                                    shape = MaterialTheme.shapes.large,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    border = BorderStroke(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    )
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = quickSurah.arabicName,
-                                            fontFamily = ScheherazadeQuranFontFamily,
-                                            fontSize = 26.sp,
-                                            lineHeight = 42.sp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            if (isOfflineReady) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.OfflinePin,
-                                                    contentDescription = null,
-                                                    tint = OfflineBadgeBg,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = quickSurah.persianName,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Only show batch download button when at least one short Surah (93..114) is not yet offline-ready
-            if (!allShortReady) {
-                item(key = "batch_download_card") {
-                    Button(
-                        onClick = onDownloadShortSurahsBatch,
-                        enabled = !anyShortDownloading,
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onNavigateHome()
+                        },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp)
-                            .testTag("batch_download_short_surahs_button"),
-                        shape = MaterialTheme.shapes.large,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
+                            .heightIn(min = 56.dp)
+                            .semantics {
+                                contentDescription = "بازگشت به صفحه خانه"
+                            }
+                            .testTag("surah_list_home_button"),
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                     ) {
-                        if (anyShortDownloading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = stringResource(R.string.short_surahs_downloading),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.DownloadForOffline,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.batch_download_short_surahs),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Home,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.home_button),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
+                }
+            }
+
+            item(key = "voice_surah_button") {
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        onVoiceSearchClicked(hasPerm)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .semantics {
+                            contentDescription = "نام سوره را بگویید برای پیدا کردن آفلاین سوره با صدا"
+                        }
+                        .testTag("voice_search_surah_button"),
+                    shape = MaterialTheme.shapes.large,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.voice_say_surah),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -282,21 +222,23 @@ fun SurahListScreen(
                 key = { it.id }
             ) { surah ->
                 val isSelected = surah.id == currentSurahId
-                val isBundled = surah.id in bundledSurahIds
-                val isDownloaded = surah.id in downloadedSurahIds
-                val progress = downloadProgressBySurahId[surah.id]
+                val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
 
                 Surface(
-                    onClick = { onSelectSurah(surah.id) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectSurah(surah.id)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 76.dp)
                         .semantics {
-                            contentDescription = "سوره ${surah.id}، ${surah.persianName}، ${surah.verses.size} آیه"
+                            contentDescription = "سوره ${surah.id}، $shortName، ${surah.verses.size} آیه"
                         }
                         .testTag("surah_item_${surah.id}"),
                     shape = MaterialTheme.shapes.large,
                     color = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerLow
                     },
@@ -312,7 +254,7 @@ fun SurahListScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -323,7 +265,7 @@ fun SurahListScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(50.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
@@ -337,9 +279,9 @@ fun SurahListScreen(
 
                             Spacer(modifier = Modifier.width(14.dp))
 
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = surah.persianName,
+                                    text = shortName,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -353,77 +295,501 @@ fun SurahListScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
 
-                        Text(
-                            text = surah.arabicName,
-                            fontFamily = ScheherazadeQuranFontFamily,
-                            fontSize = 30.sp,
-                            lineHeight = 46.sp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        when {
-                            progress != null -> {
-                                Box(
-                                    modifier = Modifier.size(48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        progress = { progress },
-                                        modifier = Modifier.size(28.dp),
-                                        strokeWidth = 3.dp
-                                    )
+                        val isSpeakingThisSurah = speakingSurahId == surah.id
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlaySurahName(surah.id)
+                            },
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("surah_speak_${surah.id}"),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (isSpeakingThisSurah) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    speakerBg
+                                },
+                                contentColor = if (isSpeakingThisSurah) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    speakerTint
                                 }
-                            }
-                            isBundled -> {
-                                // Bundled inside APK: static indicator only (no download or delete button)
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("bundled_surah_badge_${surah.id}"),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = stringResource(R.string.bundled_offline_badge),
-                                        tint = OfflineBadgeBg,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                            }
-                            isDownloaded -> {
-                                // User-downloaded copy: no download button; tap removes download to free space
-                                IconButton(
-                                    onClick = { onRemoveSurahDownload(surah.id) },
-                                    modifier = Modifier.testTag("remove_surah_dl_${surah.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = stringResource(R.string.downloaded_offline_badge),
-                                        tint = OfflineBadgeBg,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                            }
-                            else -> {
-                                IconButton(
-                                    onClick = { onDownloadSurah(surah.id) },
-                                    modifier = Modifier.testTag("download_surah_${surah.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DownloadForOffline,
-                                        contentDescription = stringResource(R.string.download_offline),
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
-                            }
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeakingThisSurah) {
+                                    Icons.Rounded.Stop
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
+                                contentDescription = if (isSpeakingThisSurah) {
+                                    "توقف خواندن نام سوره $shortName"
+                                } else {
+                                    "${stringResource(R.string.hear_surah_name_cd)} $shortName"
+                                },
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = voiceSearchUiState !is VoiceSearchUiState.Idle,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.58f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        when (voiceSearchUiState) {
+                            is VoiceSearchUiState.Listening -> onStopVoiceListening()
+                            is VoiceSearchUiState.MicPermissionExplanation -> onCancelMicPermissionExplanation()
+                            is VoiceSearchUiState.AmbiguousCandidates -> onDismissVoiceCandidates()
+                            is VoiceSearchUiState.Idle -> Unit
+                        }
+                    }
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when (voiceSearchUiState) {
+                    is VoiceSearchUiState.Listening -> {
+                        AnimatedMicrophoneOverlayCard(
+                            isPreparingModel = voiceSearchUiState.isPreparingModel,
+                            onStop = onStopVoiceListening
+                        )
+                    }
+
+                    is VoiceSearchUiState.MicPermissionExplanation -> {
+                        MicPermissionExplanationCard(
+                            onConfirm = {
+                                onConfirmMicPermissionExplanation()
+                                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onCancel = onCancelMicPermissionExplanation
+                        )
+                    }
+
+                    is VoiceSearchUiState.AmbiguousCandidates -> {
+                        VoiceCandidatesOverlayCard(
+                            candidates = voiceSearchUiState.candidates,
+                            speakingSurahId = speakingSurahId,
+                            speakerBg = speakerBg,
+                            speakerTint = speakerTint,
+                            onSelectSurah = onSelectSurah,
+                            onPlaySurahName = onPlaySurahName,
+                            onRetry = onRetryVoiceSearch,
+                            onDismiss = onDismissVoiceCandidates
+                        )
+                    }
+
+                    is VoiceSearchUiState.Idle -> Unit
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedMicrophoneOverlayCard(
+    isPreparingModel: Boolean,
+    onStop: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "mic_pulse")
+    val outerPulse by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.32f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 950, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "outer_pulse"
+    )
+    val innerPulse by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 1.15f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "inner_pulse"
+    )
+
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .testTag("vosk_listening_overlay"),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(180.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .size(164.dp)
+                        .scale(outerPulse),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                ) {}
+                Surface(
+                    modifier = Modifier
+                        .size(138.dp)
+                        .scale(innerPulse),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+                ) {}
+                Surface(
+                    modifier = Modifier.size(112.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 6.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = stringResource(R.string.voice_say_surah),
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(58.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = if (isPreparingModel) {
+                    stringResource(R.string.voice_preparing_model)
+                } else {
+                    stringResource(R.string.voice_say_surah)
+                },
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            OutlinedButton(
+                onClick = onStop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .testTag("vosk_stop_listening_button"),
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.voice_stop_listening),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MicPermissionExplanationCard(
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .testTag("mic_permission_explain_card"),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(84.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.mic_permission_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+
+            Text(
+                text = stringResource(R.string.mic_permission_explain),
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .testTag("mic_permission_confirm_button"),
+                shape = MaterialTheme.shapes.large,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.mic_permission_allow),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("mic_permission_cancel_button"),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Text(
+                    text = stringResource(R.string.cancel_label),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceCandidatesOverlayCard(
+    candidates: List<SurahInfo>,
+    speakingSurahId: Int?,
+    speakerBg: androidx.compose.ui.graphics.Color,
+    speakerTint: androidx.compose.ui.graphics.Color,
+    onSelectSurah: (Int) -> Unit,
+    onPlaySurahName: (Int) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .testTag("voice_candidates_overlay"),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.voice_candidates_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .testTag("voice_candidates_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_label),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            candidates.take(3).forEach { surah ->
+                val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
+                Surface(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSelectSurah(surah.id)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 84.dp)
+                        .semantics {
+                            contentDescription = "انتخاب سوره $shortName، ${surah.verses.size} آیه"
+                        }
+                        .testTag("voice_candidate_${surah.id}"),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = surah.id.toString(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = shortName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${surah.verses.size} آیه",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        val isSpeakingThisSurah = speakingSurahId == surah.id
+                        IconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlaySurahName(surah.id)
+                            },
+                            modifier = Modifier
+                                .size(56.dp)
+                                .testTag("voice_candidate_speak_${surah.id}"),
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = if (isSpeakingThisSurah) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    speakerBg
+                                },
+                                contentColor = if (isSpeakingThisSurah) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    speakerTint
+                                }
+                            )
+                        ) {
+                            Icon(
+                                imageVector = if (isSpeakingThisSurah) {
+                                    Icons.Rounded.Stop
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
+                                contentDescription = if (isSpeakingThisSurah) {
+                                    "توقف خواندن نام سوره $shortName"
+                                } else {
+                                    "${stringResource(R.string.hear_surah_name_cd)} $shortName"
+                                },
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .testTag("voice_candidates_retry_button"),
+                shape = MaterialTheme.shapes.large,
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.voice_retry_button),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

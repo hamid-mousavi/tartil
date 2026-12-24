@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.example.data.DuaInfo
 import com.example.data.QuranTextCatalog
 import com.example.data.ReciterCatalog
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,14 +22,24 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+enum class AudioContentMode {
+    QURAN,
+    DUA
+}
+
 data class PlayerSnapshot(
+    val contentMode: AudioContentMode = AudioContentMode.QURAN,
     val surahId: Int = 1,
+    val duaId: Int = 1,
     val reciterId: String = ReciterCatalog.OFFLINE_RECITER_ID,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -48,12 +59,21 @@ class QuranPlayerController(context: Context) {
     private var mediaController: MediaController? = null
     private var positionPollJob: Job? = null
 
-    private data class PendingPlaybackRequest(
-        val surahId: Int,
-        val reciterId: String,
-        val startPositionMs: Long,
-        val autoPlay: Boolean
-    )
+    private sealed interface PendingPlaybackRequest {
+        data class Surah(
+            val surahId: Int,
+            val reciterId: String,
+            val startPositionMs: Long,
+            val autoPlay: Boolean,
+            val onlyIfIdle: Boolean = false
+        ) : PendingPlaybackRequest
+
+        data class Dua(
+            val dua: DuaInfo,
+            val startPositionMs: Long,
+            val autoPlay: Boolean
+        ) : PendingPlaybackRequest
+    }
 
     private var pendingRequest: PendingPlaybackRequest? = null
 
@@ -70,6 +90,9 @@ class QuranPlayerController(context: Context) {
 
     private val _state = MutableStateFlow(PlayerSnapshot())
     val state: StateFlow<PlayerSnapshot> = _state.asStateFlow()
+
+    private val _activeSessionRestored = MutableSharedFlow<PlayerSnapshot>(extraBufferCapacity = 1)
+    val activeSessionRestored: SharedFlow<PlayerSnapshot> = _activeSessionRestored.asSharedFlow()
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -141,19 +164,133 @@ class QuranPlayerController(context: Context) {
                 val controller = runCatching { future.get() }.getOrNull() ?: return@addListener
                 mediaController = controller
                 controller.addListener(playerListener)
-                controller.setPlaybackSpeed(_state.value.playbackSpeed)
+                val hadActiveSession = hasActiveControllerSession(controller) &&
+                    syncFromExistingController(controller)
+                if (!hadActiveSession) {
+                    controller.setPlaybackSpeed(_state.value.playbackSpeed)
+                }
                 pendingRequest?.let { req ->
                     pendingRequest = null
-                    loadSurah(
-                        surahId = req.surahId,
-                        reciterId = req.reciterId,
-                        startPositionMs = req.startPositionMs,
-                        autoPlay = req.autoPlay
-                    )
+                    when (req) {
+                        is PendingPlaybackRequest.Surah -> {
+                            if (req.onlyIfIdle && hadActiveSession) {
+                                return@let
+                            }
+                            loadSurah(
+                                surahId = req.surahId,
+                                reciterId = req.reciterId,
+                                startPositionMs = req.startPositionMs,
+                                autoPlay = req.autoPlay
+                            )
+                        }
+                        is PendingPlaybackRequest.Dua -> loadDua(
+                            dua = req.dua,
+                            startPositionMs = req.startPositionMs,
+                            autoPlay = req.autoPlay
+                        )
+                    }
                 }
             },
             ContextCompat.getMainExecutor(appContext)
         )
+    }
+
+    private fun hasActiveControllerSession(controller: MediaController): Boolean {
+        return controller.mediaItemCount > 0 &&
+            controller.playbackState != Player.STATE_IDLE &&
+            (controller.isPlaying || controller.playWhenReady || controller.playbackState == Player.STATE_BUFFERING)
+    }
+
+    private fun syncFromExistingController(controller: MediaController): Boolean {
+        if (controller.mediaItemCount == 0 || controller.playbackState == Player.STATE_IDLE) {
+            return false
+        }
+        val mediaItem = controller.currentMediaItem ?: return false
+        val mediaId = mediaItem.mediaId
+        val pos = controller.currentPosition.coerceAtLeast(0L)
+        val dur = controller.duration.takeIf { it > 0L } ?: 0L
+        val isBuffering = controller.playbackState == Player.STATE_BUFFERING
+        val isPlaying = controller.isPlaying
+        val isLocalAsset = mediaItem.localConfiguration?.uri?.scheme == "asset"
+        val speed = controller.playbackParameters.speed.coerceIn(0.75f, 1.25f)
+
+        val snapshot = if (mediaId.startsWith("dua_")) {
+            val duaId = mediaId.removePrefix("dua_").toIntOrNull() ?: _state.value.duaId
+            _state.value.copy(
+                contentMode = AudioContentMode.DUA,
+                duaId = duaId,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                currentPositionMs = pos,
+                durationMs = dur,
+                playbackSpeed = speed,
+                isOfflineConnectionError = false,
+                isUsingLocalAsset = false
+            )
+        } else {
+            val parsedReciterId = mediaId.substringBeforeLast('_', _state.value.reciterId)
+            val parsedSurahId = mediaId.substringAfterLast('_', "").toIntOrNull() ?: _state.value.surahId
+            _state.value.copy(
+                contentMode = AudioContentMode.QURAN,
+                surahId = parsedSurahId,
+                reciterId = parsedReciterId,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                currentPositionMs = pos,
+                durationMs = dur,
+                playbackSpeed = speed,
+                isOfflineConnectionError = false,
+                isUsingLocalAsset = isLocalAsset
+            )
+        }
+        _state.value = snapshot
+        if (isPlaying) {
+            start40msPolling()
+        }
+        _activeSessionRestored.tryEmit(snapshot)
+        return true
+    }
+
+    fun loadSurahIfIdle(
+        surahId: Int,
+        reciterId: String,
+        startPositionMs: Long = 0L
+    ) {
+        val controller = mediaController
+        if (controller != null) {
+            if (hasActiveControllerSession(controller)) {
+                syncFromExistingController(controller)
+                return
+            }
+            loadSurah(
+                surahId = surahId,
+                reciterId = reciterId,
+                startPositionMs = startPositionMs,
+                autoPlay = false
+            )
+            return
+        }
+        if (pendingRequest == null) {
+            pendingRequest = PendingPlaybackRequest.Surah(
+                surahId = surahId,
+                reciterId = reciterId,
+                startPositionMs = startPositionMs,
+                autoPlay = false,
+                onlyIfIdle = true
+            )
+            val reciter = ReciterCatalog.getById(reciterId)
+            val surah = QuranTextCatalog.getSurahById(surahId)
+            _state.update {
+                it.copy(
+                    contentMode = AudioContentMode.QURAN,
+                    surahId = surah.id,
+                    reciterId = reciter.id,
+                    currentPositionMs = startPositionMs,
+                    isOfflineConnectionError = false,
+                    isUsingLocalAsset = reciter.isOfflinePrimary && hasOfflineOpusAsset(surah.id)
+                )
+            }
+        }
     }
 
     fun getBundledOfflineSurahIds(): Set<Int> = cachedBundledSurahIds
@@ -193,89 +330,182 @@ class QuranPlayerController(context: Context) {
             val cdnUrl = reciter.buildCdnUrl(surah.id)
             val cached = QuranCacheProvider.isUrlCached(appContext, cdnUrl)
             if (!cached && !isNetworkAvailable() && autoPlay) {
-                _state.update {
-                    it.copy(
-                        surahId = surah.id,
-                        reciterId = reciter.id,
-                        isPlaying = false,
-                        isBuffering = false,
-                        isOfflineConnectionError = true,
-                        isUsingLocalAsset = false
-                    )
-                }
-                return
-            }
-            targetUri = Uri.parse(cdnUrl)
-        }
-
-        val controller = mediaController
-        if (controller == null) {
-            pendingRequest = PendingPlaybackRequest(surah.id, reciter.id, startPositionMs, autoPlay)
             _state.update {
                 it.copy(
+                    contentMode = AudioContentMode.QURAN,
                     surahId = surah.id,
                     reciterId = reciter.id,
-                    currentPositionMs = startPositionMs,
-                    isOfflineConnectionError = false,
-                    isUsingLocalAsset = useOfflineAsset
+                    isPlaying = false,
+                    isBuffering = false,
+                    isOfflineConnectionError = true,
+                    isUsingLocalAsset = false
                 )
             }
             return
         }
+        targetUri = Uri.parse(cdnUrl)
+    }
 
-        val metadata = MediaMetadata.Builder()
-            .setTitle(surah.persianName)
-            .setArtist(reciter.displayName)
-            .build()
-
-        val mediaItem = MediaItem.Builder()
-            .setMediaId("${reciter.id}_$padded")
-            .setUri(targetUri)
-            .setMediaMetadata(metadata)
-            .build()
-
+    val controller = mediaController
+    if (controller == null) {
+        pendingRequest = PendingPlaybackRequest.Surah(surah.id, reciter.id, startPositionMs, autoPlay)
         _state.update {
             it.copy(
+                contentMode = AudioContentMode.QURAN,
                 surahId = surah.id,
                 reciterId = reciter.id,
                 currentPositionMs = startPositionMs,
-                durationMs = 0L,
                 isOfflineConnectionError = false,
                 isUsingLocalAsset = useOfflineAsset
             )
         }
-
-        controller.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
-        controller.setPlaybackSpeed(_state.value.playbackSpeed)
-        controller.prepare()
-        controller.playWhenReady = autoPlay
+        return
     }
 
-    fun togglePlayPause(
-        surahId: Int,
-        reciterId: String,
-        fallbackPositionMs: Long
-    ) {
-        val controller = mediaController
-        if (controller == null) {
-            loadSurah(surahId, reciterId, fallbackPositionMs, autoPlay = true)
-            return
-        }
+    val metadata = MediaMetadata.Builder()
+        .setTitle(surah.persianName)
+        .setArtist(reciter.displayName)
+        .build()
 
-        val current = _state.value
-        val needsReload = controller.mediaItemCount == 0 ||
-            current.surahId != surahId ||
-            current.reciterId != reciterId ||
-            current.isOfflineConnectionError
+    val mediaItem = MediaItem.Builder()
+        .setMediaId("${reciter.id}_$padded")
+        .setUri(targetUri)
+        .setMediaMetadata(metadata)
+        .build()
 
-        if (needsReload) {
-            loadSurah(surahId, reciterId, fallbackPositionMs, autoPlay = true)
-        } else if (controller.isPlaying) {
-            controller.pause()
-        } else {
-            controller.play()
-        }
+    _state.update {
+        it.copy(
+            contentMode = AudioContentMode.QURAN,
+            surahId = surah.id,
+            reciterId = reciter.id,
+            currentPositionMs = startPositionMs,
+            durationMs = 0L,
+            isOfflineConnectionError = false,
+            isUsingLocalAsset = useOfflineAsset
+        )
     }
+
+    controller.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+    controller.setPlaybackSpeed(_state.value.playbackSpeed)
+    controller.prepare()
+    controller.playWhenReady = autoPlay
+}
+
+fun togglePlayPause(
+    surahId: Int,
+    reciterId: String,
+    fallbackPositionMs: Long
+) {
+    val controller = mediaController
+    if (controller == null) {
+        loadSurah(surahId, reciterId, fallbackPositionMs, autoPlay = true)
+        return
+    }
+
+    val current = _state.value
+    val needsReload = controller.mediaItemCount == 0 ||
+        current.contentMode != AudioContentMode.QURAN ||
+        current.surahId != surahId ||
+        current.reciterId != reciterId ||
+        current.isOfflineConnectionError
+
+    if (needsReload) {
+        loadSurah(surahId, reciterId, fallbackPositionMs, autoPlay = true)
+    } else if (controller.isPlaying) {
+        controller.pause()
+    } else {
+        controller.play()
+    }
+}
+
+fun loadDua(
+    dua: DuaInfo,
+    startPositionMs: Long = 0L,
+    autoPlay: Boolean = false
+) {
+    if (dua.audioUrl.isBlank()) return
+    val cached = QuranCacheProvider.isUrlCached(appContext, dua.audioUrl)
+    if (!cached && !isNetworkAvailable() && autoPlay) {
+        _state.update {
+            it.copy(
+                contentMode = AudioContentMode.DUA,
+                duaId = dua.id,
+                isPlaying = false,
+                isBuffering = false,
+                isOfflineConnectionError = true,
+                isUsingLocalAsset = false
+            )
+        }
+        return
+    }
+
+    val controller = mediaController
+    if (controller == null) {
+        pendingRequest = PendingPlaybackRequest.Dua(dua, startPositionMs, autoPlay)
+        _state.update {
+            it.copy(
+                contentMode = AudioContentMode.DUA,
+                duaId = dua.id,
+                currentPositionMs = startPositionMs,
+                isOfflineConnectionError = false,
+                isUsingLocalAsset = false
+            )
+        }
+        return
+    }
+
+    val metadata = MediaMetadata.Builder()
+        .setTitle(dua.persianTitle)
+        .setArtist(dua.reciterName.ifBlank { "ترتیل" })
+        .build()
+
+    val mediaItem = MediaItem.Builder()
+        .setMediaId(dua.downloadKey())
+        .setUri(Uri.parse(dua.audioUrl))
+        .setMediaMetadata(metadata)
+        .build()
+
+    _state.update {
+        it.copy(
+            contentMode = AudioContentMode.DUA,
+            duaId = dua.id,
+            currentPositionMs = startPositionMs,
+            durationMs = 0L,
+            isOfflineConnectionError = false,
+            isUsingLocalAsset = false
+        )
+    }
+
+    controller.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
+    controller.setPlaybackSpeed(_state.value.playbackSpeed)
+    controller.prepare()
+    controller.playWhenReady = autoPlay
+}
+
+fun toggleDuaPlayPause(
+    dua: DuaInfo,
+    fallbackPositionMs: Long
+) {
+    val controller = mediaController
+    if (controller == null) {
+        loadDua(dua, fallbackPositionMs, autoPlay = true)
+        return
+    }
+
+    val current = _state.value
+    val needsReload = controller.mediaItemCount == 0 ||
+        current.contentMode != AudioContentMode.DUA ||
+        current.duaId != dua.id ||
+        current.isOfflineConnectionError
+
+    if (needsReload) {
+        loadDua(dua, fallbackPositionMs, autoPlay = true)
+    } else if (controller.isPlaying) {
+        controller.pause()
+    } else {
+        controller.play()
+    }
+}
 
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceAtLeast(0L)

@@ -34,6 +34,8 @@ import com.example.ui.theme.OfflineBadgeContent
 
 @Composable
 fun OfflineConnectionDialog(
+    isDuaContext: Boolean = false,
+    fallbackReciterName: String? = null,
     onSwitchToOfflineReciter: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -81,7 +83,14 @@ fun OfflineConnectionDialog(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "برای این قاری به اینترنت نیاز است. می‌توانید با قاری آفلاین گوش دهید.",
+                    text = when {
+                        isDuaContext ->
+                            "برای پخش یا دانلود این دعا بدون اینترنت، ابتدا هنگام اتصال به اینترنت آن را دانلود کنید."
+                        !fallbackReciterName.isNullOrBlank() ->
+                            "برای این قاری به اینترنت نیاز است. می‌توانید با قاری $fallbackReciterName گوش دهید."
+                        else ->
+                            "این سوره بدون اینترنت آماده نیست. برای پخش یا دانلود، به اینترنت متصل شوید."
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -89,32 +98,34 @@ fun OfflineConnectionDialog(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                Button(
-                    onClick = onSwitchToOfflineReciter,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .testTag("fallback_to_offline_reciter_button"),
-                    shape = MaterialTheme.shapes.large,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OfflineBadgeBg,
-                        contentColor = OfflineBadgeContent
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OfflinePin,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = stringResource(R.string.offline_switch_to_faqih),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                if (!isDuaContext && !fallbackReciterName.isNullOrBlank()) {
+                    Button(
+                        onClick = onSwitchToOfflineReciter,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .testTag("fallback_to_offline_reciter_button"),
+                        shape = MaterialTheme.shapes.large,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = OfflineBadgeBg,
+                            contentColor = OfflineBadgeContent
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflinePin,
+                            contentDescription = null,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.offline_switch_to_reciter, fallbackReciterName),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 TextButton(
                     onClick = onDismiss,
@@ -124,8 +135,9 @@ fun OfflineConnectionDialog(
                         .testTag("dismiss_offline_dialog_button")
                 ) {
                     Text(
-                        text = "بستن",
-                        style = MaterialTheme.typography.titleSmall
+                        text = stringResource(R.string.close_label),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

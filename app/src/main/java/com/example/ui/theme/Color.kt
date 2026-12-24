@@ -57,10 +57,13 @@ val OfflineBadgeBg = Color(0xFF15803D)
 val OfflineBadgeContent = Color(0xFFFFFFFF)
 val OnlineBadgeBg = Color(0xFF1D4ED8)
 val OnlineBadgeContent = Color(0xFFFFFFFF)
-val ActiveWordPillBgLight = Color(0xFF0B5D44)
-val ActiveWordPillTextLight = Color(0xFFFFFFFF)
+val FavoriteCardBgLight = Color(0xFFE8F4ED)
+val ActiveWordPillBgLight = Color(0xFFFDE07A)
+val ActiveWordPillTextLight = Color(0xFF0A2E20)
+val ActiveWordPillUnderlineLight = Color(0xFFB45309)
 val ActiveWordPillBgDark = Color(0xFFF5C451)
 val ActiveWordPillTextDark = Color(0xFF1A1400)
+val ActiveWordPillUnderlineDark = Color(0xFFFFFFFF)
 
 val TartilLightColorScheme = lightColorScheme(
     primary = EmeraldPrimary,

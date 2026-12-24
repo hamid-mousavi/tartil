@@ -29,7 +29,15 @@
     <fields>;
 }
 
-# Suppress harmless warnings from optional Media3/Coroutines annotations
+# Keep Vosk and JNA native reflection bridges intact under R8
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keepattributes Signature
+
+# Suppress harmless warnings from optional Media3/Coroutines/JNA annotations
 -dontwarn org.checkerframework.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn androidx.media3.**
+-dontwarn java.awt.**
+-dontwarn javax.swing.**

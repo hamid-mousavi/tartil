@@ -8,6 +8,7 @@ import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import com.example.data.DuaInfo
 import com.example.data.ReciterInfo
 import com.example.data.SurahInfo
 import kotlinx.coroutines.CoroutineScope
@@ -64,6 +65,40 @@ class QuranDownloadTracker(context: Context) {
         _failedKey.value = null
         val key = reciter.downloadKey(surah.id)
         val url = reciter.buildCdnUrl(surah.id)
+        enqueueDownload(key = key, url = url)
+    }
+
+    fun removeDownload(reciter: ReciterInfo, surah: SurahInfo) {
+        removeDownloadByKey(reciter.downloadKey(surah.id))
+    }
+
+    fun cancelDownload(reciter: ReciterInfo, surah: SurahInfo) {
+        cancelDownloadsByKeys(listOf(reciter.downloadKey(surah.id)))
+    }
+
+    fun startDuaDownload(dua: DuaInfo) {
+        if (dua.audioUrl.isBlank()) return
+        _failedKey.value = null
+        enqueueDownload(key = dua.downloadKey(), url = dua.audioUrl)
+    }
+
+    fun removeDuaDownload(dua: DuaInfo) {
+        removeDownloadByKey(dua.downloadKey())
+    }
+
+    fun cancelDuaDownload(dua: DuaInfo) {
+        cancelDownloadsByKeys(listOf(dua.downloadKey()))
+    }
+
+    fun cancelDownloadsByKeys(keys: Collection<String>) {
+        if (keys.isEmpty()) return
+        _downloadingProgress.value = _downloadingProgress.value - keys.toSet()
+        for (key in keys) {
+            removeDownloadByKey(key)
+        }
+    }
+
+    private fun enqueueDownload(key: String, url: String) {
         _downloadingProgress.value = _downloadingProgress.value + (key to 0f)
         val request = DownloadRequest.Builder(key, Uri.parse(url)).build()
         DownloadService.sendAddDownload(
@@ -75,8 +110,7 @@ class QuranDownloadTracker(context: Context) {
         startProgressPolling()
     }
 
-    fun removeDownload(reciter: ReciterInfo, surah: SurahInfo) {
-        val key = reciter.downloadKey(surah.id)
+    private fun removeDownloadByKey(key: String) {
         DownloadService.sendRemoveDownload(
             appContext,
             QuranDownloadService::class.java,
@@ -138,7 +172,9 @@ class QuranDownloadTracker(context: Context) {
                 emptyTicks = 0
                 val progressMap = mutableMapOf<String, Float>()
                 for (dl in current) {
-                    progressMap[dl.request.id] = (dl.percentDownloaded / 100f).coerceIn(0f, 1f)
+                    if (dl.state == Download.STATE_DOWNLOADING || dl.state == Download.STATE_QUEUED) {
+                        progressMap[dl.request.id] = (dl.percentDownloaded / 100f).coerceIn(0f, 1f)
+                    }
                 }
                 _downloadingProgress.value = progressMap
                 delay(300L)

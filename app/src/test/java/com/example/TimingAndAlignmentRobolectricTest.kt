@@ -2,11 +2,16 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.DuaCatalog
 import com.example.data.QuranTextCatalog
 import com.example.data.QuranVerse
 import com.example.data.ReciterCatalog
 import com.example.data.TimingDocument
+import com.example.player.PromptAudioPlayer
 import com.example.repository.TimingRepository
+import com.example.viewmodel.QuranViewModel
+import com.example.voice.VoiceRecognitionOutcome
+import com.example.voice.VoiceSurahMatcher
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -183,5 +188,189 @@ class TimingAndAlignmentRobolectricTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun voiceSurahMatcherResolvesAliasesNumbersAndShortNames() = runBlocking {
+        val surahs = QuranTextCatalog.ensureLoaded(context)
+        assertEquals("ترتیل", context.getString(R.string.app_name))
+
+        assertEquals(36, VoiceSurahMatcher.findBestMatch(listOf("یاسین"), surahs)?.id)
+        assertEquals(112, VoiceSurahMatcher.findBestMatch(listOf("سوره توحید"), surahs)?.id)
+        assertEquals(55, VoiceSurahMatcher.findBestMatch(listOf("الرحمن"), surahs)?.id)
+        assertEquals(3, VoiceSurahMatcher.findBestMatch(listOf("آل عمران"), surahs)?.id)
+        assertEquals(36, VoiceSurahMatcher.findBestMatch(listOf("سوره 36"), surahs)?.id)
+        assertEquals(67, VoiceSurahMatcher.findBestMatch(listOf("تبارک"), surahs)?.id)
+        assertNull(VoiceSurahMatcher.findBestMatch(listOf("", "متن نامرتبط هیچ"), surahs))
+
+        assertEquals("یس", VoiceSurahMatcher.formatShortPersianName("سوره یس"))
+        assertEquals("آل‌عمران", VoiceSurahMatcher.formatShortPersianName("سوره آل‌عمران"))
+    }
+
+    @Test
+    fun promptAudioPlayerHandlesMissingAssetsAndStopSafely() {
+        val player = PromptAudioPlayer(context)
+        player.playPrompt("guide_home")
+        player.playSurahName(surahId = 36, persianShortName = "یس", arabicName = "يس")
+        player.stop()
+        player.dismissHomeGuideDialog()
+        player.dismissTtsUnavailablePrompt()
+        assertNull(player.activePromptKey.value)
+        assertNull(player.activeSurahSpeakerId.value)
+        player.release()
+    }
+
+    @Test
+    fun voskGrammarAndOutcomeEvaluationHandleConfidentAmbiguousAndNothingHeard() = runBlocking {
+        val surahs = QuranTextCatalog.ensureLoaded(context)
+        val grammar = VoiceSurahMatcher.buildVoskGrammarPhrases(surahs)
+        assertEquals("[unk]", grammar.last())
+        assertTrue("یاسین" in grammar)
+        assertTrue("سوره یاسین" in grammar)
+        assertTrue("توحید" in grammar)
+        assertTrue("فاتحه" in grammar)
+        assertTrue("القارعه" in grammar)
+        assertTrue("قارعه" !in grammar)
+
+        val confidentJson = """{"alternatives":[{"confidence":195.0,"text":"سوره یاسین"},{"confidence":130.0,"text":"یاسین"}]}"""
+        val confident = VoiceSurahMatcher.evaluateVoskResult(confidentJson, surahs)
+        assertTrue(confident is VoiceRecognitionOutcome.Confident)
+        assertEquals(36, (confident as VoiceRecognitionOutcome.Confident).surah.id)
+
+        val ambiguousJson = """{"alternatives":[{"confidence":150.0,"text":"فلق"},{"confidence":145.0,"text":"فیل"}]}"""
+        val ambiguous = VoiceSurahMatcher.evaluateVoskResult(ambiguousJson, surahs)
+        assertTrue(ambiguous is VoiceRecognitionOutcome.Ambiguous)
+        assertEquals(listOf(113, 105), (ambiguous as VoiceRecognitionOutcome.Ambiguous).candidates.map { it.id })
+
+        val unkJson = """{"alternatives":[{"confidence":80.0,"text":"[unk]"}]}"""
+        assertEquals(VoiceRecognitionOutcome.NothingHeard, VoiceSurahMatcher.evaluateVoskResult(unkJson, surahs))
+        assertEquals(VoiceRecognitionOutcome.NothingHeard, VoiceRecognitionOutcome.NothingHeard)
+
+        val modelAssets = context.assets.list("model-fa")?.toSet().orEmpty()
+        assertTrue("uuid" in modelAssets)
+        val amAssets = context.assets.list("model-fa/am")?.toSet().orEmpty()
+        val graphAssets = context.assets.list("model-fa/graph")?.toSet().orEmpty()
+        assertTrue("final.mdl" in amAssets)
+        assertTrue("Gr.fst" in graphAssets)
+    }
+
+    @Test
+    fun duaCatalogLoadsAllSixteenDuasWithValidUrlsAndPhraseTiming() = runBlocking {
+        val duas = DuaCatalog.ensureLoaded(context)
+        assertEquals(16, duas.size)
+
+        val expectedSyncedKeys = setOf(
+            "ashura", "ahad", "faraj", "kumayl",
+            "tawassul", "kisa", "ameenallah", "waritha",
+            "iftitah", "mujeer", "nudbah", "simaat",
+            "baha", "jawshan_kabeer", "jamia_kabeera", "aal_yasin"
+        )
+        val actualSyncedKeys = duas.filter { it.hasPhraseTiming }.map { it.key }.toSet()
+        assertEquals(expectedSyncedKeys, actualSyncedKeys)
+
+        for (dua in duas) {
+            assertTrue("Persian title missing for ${dua.key}", dua.persianTitle.isNotBlank())
+            assertTrue(
+                "Invalid HTTPS MP3 URL for ${dua.key}: ${dua.audioUrl}",
+                dua.audioUrl.startsWith("https://mp3.duas.org/") && dua.audioUrl.endsWith(".mp3")
+            )
+            assertTrue("Expected phrases for ${dua.key}", dua.phrases.isNotEmpty())
+            assertTrue("Expected non-zero audio size for ${dua.key}", dua.audioSizeBytes > 0L)
+
+            assertTrue("Expected hasPhraseTiming for ${dua.key}", dua.hasPhraseTiming)
+            var prevStart = -1L
+            var timedCount = 0
+            for (phrase in dua.phrases) {
+                val start = phrase.startMs
+                val end = phrase.endMs
+                if (start != null) {
+                    timedCount++
+                    assertTrue(
+                        "Expected monotonic phrase timing in ${dua.key} at phrase ${phrase.index}",
+                        start >= prevStart
+                    )
+                    assertNotNull("Expected endMs for timed phrase in ${dua.key}", end)
+                    assertTrue(
+                        "Expected endMs >= startMs in ${dua.key} at phrase ${phrase.index}",
+                        end!! >= start
+                    )
+                    prevStart = start
+                }
+            }
+            assertTrue("Expected timed phrases in ${dua.key}", timedCount >= 8)
+        }
+
+        val ashura = duas.first { it.key == "ashura" }
+        assertEquals(136, ashura.recitedPhraseCount)
+        assertEquals(1, DuaCatalog.findActivePhraseIndex(ashura, 0L))
+        assertEquals(1, DuaCatalog.findActivePhraseIndex(ashura, 6_000L))
+        val phrase2Bounds = DuaCatalog.getPhraseBounds(ashura, 2)
+        assertNotNull(phrase2Bounds)
+        assertEquals(phrase2Bounds!!.first, DuaCatalog.getPhraseStartMs(ashura, 2))
+        assertEquals(2, DuaCatalog.findActivePhraseIndex(ashura, phrase2Bounds.first))
+
+        val kumayl = duas.first { it.key == "kumayl" }
+        assertEquals(249, kumayl.recitedPhraseCount)
+        assertEquals(1, DuaCatalog.findActivePhraseIndex(kumayl, 0L))
+        val kumayl10Bounds = DuaCatalog.getPhraseBounds(kumayl, 10)
+        assertNotNull(kumayl10Bounds)
+        assertEquals(10, DuaCatalog.findActivePhraseIndex(kumayl, kumayl10Bounds!!.first + 50L))
+
+        val kisa = duas.first { it.key == "kisa" }
+        assertEquals(3, DuaCatalog.findActivePhraseIndex(kisa, 0L))
+
+        val waritha = duas.first { it.key == "waritha" }
+        assertEquals(59, waritha.recitedPhraseCount)
+
+        val simaat = duas.first { it.key == "simaat" }
+        assertEquals(132, simaat.recitedPhraseCount)
+
+        val player = PromptAudioPlayer(context)
+        player.playDuaName(duaId = ashura.id, persianTitle = ashura.persianTitle, arabicTitle = ashura.arabicTitle)
+        player.stop()
+        assertNull(player.activeDuaSpeakerId.value)
+        player.release()
+    }
+
+    @Test
+    fun offlineFallbackReciterPrefersDownloadedOrBundledRecitersAndReturnsNullWhenNoneReady() {
+        // When no reciter has the current surah bundled or downloaded, no fallback exists
+        assertNull(
+            QuranViewModel.selectOfflineFallbackReciter(
+                currentReciterId = "minshawi",
+                readyReciterIdsForCurrentSurah = emptySet()
+            )
+        )
+        assertNull(
+            QuranViewModel.selectOfflineFallbackReciter(
+                currentReciterId = "faqih",
+                readyReciterIdsForCurrentSurah = setOf("faqih")
+            )
+        )
+
+        // When Faqih has the surah offline (bundled or downloaded) alongside another reciter, Faqih is preferred
+        assertEquals(
+            "faqih",
+            QuranViewModel.selectOfflineFallbackReciter(
+                currentReciterId = "abdulbasit",
+                readyReciterIdsForCurrentSurah = setOf("faqih", "minshawi")
+            )?.id
+        )
+
+        // When Faqih has NOT downloaded the surah, fall back to whichever reciter IS downloaded
+        assertEquals(
+            "minshawi",
+            QuranViewModel.selectOfflineFallbackReciter(
+                currentReciterId = "abdulbasit",
+                readyReciterIdsForCurrentSurah = setOf("minshawi")
+            )?.id
+        )
+        assertEquals(
+            "minshawi",
+            QuranViewModel.selectOfflineFallbackReciter(
+                currentReciterId = "faqih",
+                readyReciterIdsForCurrentSurah = setOf("minshawi")
+            )?.id
+        )
     }
 }

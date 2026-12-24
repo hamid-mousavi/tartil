@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -17,7 +18,8 @@ private val Context.resumeDataStore: DataStore<Preferences> by preferencesDataSt
 data class UserAccessibilityPrefs(
     val arabicFontSizeSp: Float = 31f,
     val playbackSpeed: Float = 1.0f,
-    val themeMode: String = "SYSTEM" // SYSTEM, LIGHT, DARK
+    val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK
+    val hasRequestedMicPermission: Boolean = false
 )
 
 class ResumeDataStore(private val context: Context) {
@@ -27,9 +29,13 @@ class ResumeDataStore(private val context: Context) {
         val LAST_VERSE_NUMBER = intPreferencesKey("last_verse_number")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
         val LAST_RECITER_ID = stringPreferencesKey("last_reciter_id")
+        val LAST_DUA_ID = intPreferencesKey("last_dua_id")
+        val LAST_DUA_PHRASE_INDEX = intPreferencesKey("last_dua_phrase_index")
+        val LAST_DUA_POSITION_MS = longPreferencesKey("last_dua_position_ms")
         val ARABIC_FONT_SIZE_SP = floatPreferencesKey("arabic_font_size_sp")
         val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HAS_REQUESTED_MIC_PERMISSION = booleanPreferencesKey("has_requested_mic_permission")
     }
 
     val resumeStateFlow: Flow<ResumeState> = context.resumeDataStore.data.map { prefs ->
@@ -41,11 +47,20 @@ class ResumeDataStore(private val context: Context) {
         )
     }
 
+    val duaResumeStateFlow: Flow<DuaResumeState> = context.resumeDataStore.data.map { prefs ->
+        DuaResumeState(
+            duaId = prefs[Keys.LAST_DUA_ID] ?: 1,
+            phraseIndex = prefs[Keys.LAST_DUA_PHRASE_INDEX] ?: 1,
+            positionMs = prefs[Keys.LAST_DUA_POSITION_MS] ?: 0L
+        )
+    }
+
     val accessibilityPrefsFlow: Flow<UserAccessibilityPrefs> = context.resumeDataStore.data.map { prefs ->
         UserAccessibilityPrefs(
             arabicFontSizeSp = prefs[Keys.ARABIC_FONT_SIZE_SP] ?: 31f,
             playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
-            themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM"
+            themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
+            hasRequestedMicPermission = prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] ?: false
         )
     }
 
@@ -60,6 +75,18 @@ class ResumeDataStore(private val context: Context) {
             prefs[Keys.LAST_VERSE_NUMBER] = verseNumber
             prefs[Keys.LAST_POSITION_MS] = positionMs.coerceAtLeast(0L)
             prefs[Keys.LAST_RECITER_ID] = reciterId
+        }
+    }
+
+    suspend fun saveDuaPlaybackPosition(
+        duaId: Int,
+        phraseIndex: Int,
+        positionMs: Long
+    ) {
+        context.resumeDataStore.edit { prefs ->
+            prefs[Keys.LAST_DUA_ID] = duaId
+            prefs[Keys.LAST_DUA_PHRASE_INDEX] = phraseIndex.coerceAtLeast(1)
+            prefs[Keys.LAST_DUA_POSITION_MS] = positionMs.coerceAtLeast(0L)
         }
     }
 
@@ -84,6 +111,12 @@ class ResumeDataStore(private val context: Context) {
     suspend fun saveThemeMode(mode: String) {
         context.resumeDataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode
+        }
+    }
+
+    suspend fun markMicPermissionRequested() {
+        context.resumeDataStore.edit { prefs ->
+            prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] = true
         }
     }
 }

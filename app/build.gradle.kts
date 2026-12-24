@@ -41,7 +41,7 @@ android {
     }
 
     androidResources {
-        noCompress += listOf("opus")
+        noCompress += listOf("opus", "mp3", "m4a", "ogg", "wav")
         localeFilters += listOf("fa", "ar", "en")
     }
 
@@ -83,6 +83,14 @@ dependencies {
     implementation(libs.androidx.media3.datasource)
     implementation(libs.androidx.media3.database)
     implementation(libs.androidx.media3.common)
+
+    // Offline Persian Speech Recognition (Vosk Android + JNA AAR)
+    implementation(libs.vosk.android)
+    implementation(libs.jna) {
+        artifact {
+            type = "aar"
+        }
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

@@ -5,23 +5,45 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.DuaCatalog
+import com.example.data.DuaInfo
 import com.example.data.QuranTextCatalog
 import com.example.data.ReciterCatalog
 import com.example.data.ReciterInfo
 import com.example.data.ResumeDataStore
 import com.example.data.SurahInfo
 import com.example.data.UserAccessibilityPrefs
+import com.example.player.AudioContentMode
+import com.example.player.PromptAudioPlayer
 import com.example.player.QuranCacheProvider
 import com.example.player.QuranDownloadTracker
 import com.example.player.QuranPlayerController
 import com.example.repository.TimingRepository
+import com.example.voice.VoiceRecognitionOutcome
+import com.example.voice.VoiceSurahMatcher
+import com.example.voice.VoskSurahRecognizer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+
+sealed interface VoiceSearchUiState {
+    data object Idle : VoiceSearchUiState
+    data object MicPermissionExplanation : VoiceSearchUiState
+    data class Listening(val isPreparingModel: Boolean = false) : VoiceSearchUiState
+    data class AmbiguousCandidates(val candidates: List<SurahInfo>) : VoiceSearchUiState
+}
 
 data class QuranUiState(
     val currentSurah: SurahInfo = QuranTextCatalog.surahs.first(),
@@ -50,11 +72,37 @@ data class QuranUiState(
     val isCurrentSurahDownloaded: Boolean = false,
     val isCurrentSurahOfflineReady: Boolean = false,
     val currentSurahDownloadProgress: Float? = null,
+    val offlineFallbackReciter: ReciterInfo? = null,
     val arabicFontSizeSp: Float = 31f,
     val playbackSpeed: Float = 1.0f,
+    val isSlowModeEnabled: Boolean = false,
     val themeMode: String = "SYSTEM",
     val isRepeatVerseEnabled: Boolean = false,
-    val repeatedVerseNumber: Int? = null
+    val repeatedVerseNumber: Int? = null,
+    val isHomeGuideSpeaking: Boolean = false,
+    val isDuaHomeGuideSpeaking: Boolean = false,
+    val speakingSurahId: Int? = null,
+    val speakingDuaId: Int? = null,
+    val isHomeGuideDialogVisible: Boolean = false,
+    val isTtsUnavailableDialogVisible: Boolean = false,
+    val hasRequestedMicPermission: Boolean = false,
+    val voiceSearchUiState: VoiceSearchUiState = VoiceSearchUiState.Idle,
+    // Ad'iyah (Duas) state
+    val duas: List<DuaInfo> = DuaCatalog.duas,
+    val currentDua: DuaInfo = DuaCatalog.duas.first(),
+    val favoriteDuas: List<DuaInfo> = emptyList(),
+    val duaCatalogLoaded: Boolean = false,
+    val activeContentMode: AudioContentMode = AudioContentMode.QURAN,
+    val isDuaPlaying: Boolean = false,
+    val isDuaBuffering: Boolean = false,
+    val duaPositionMs: Long = 0L,
+    val duaDurationMs: Long = 0L,
+    val activeDuaPhraseIndex: Int = 1,
+    val downloadedDuaIds: Set<Int> = emptySet(),
+    val downloadingDuaProgressById: Map<Int, Float> = emptyMap(),
+    val isRepeatDuaPhraseEnabled: Boolean = false,
+    val repeatedDuaPhraseIndex: Int? = null,
+    val isOfflineErrorForDua: Boolean = false
 )
 
 class QuranViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,18 +111,35 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val resumeDataStore = ResumeDataStore(application.applicationContext)
     private val playerController = QuranPlayerController(application.applicationContext)
     private val downloadTracker = QuranDownloadTracker(application.applicationContext)
+    private val promptPlayer = PromptAudioPlayer(application.applicationContext)
+    private val voskRecognizer = VoskSurahRecognizer(application.applicationContext)
 
     private val corpusReadyFlow = MutableStateFlow(false)
+    private val duaCatalogReadyFlow = MutableStateFlow(false)
     private val loadedTimingRecitersFlow = MutableStateFlow<Set<String>>(emptySet())
     private val surahsFlow = MutableStateFlow(QuranTextCatalog.surahs)
+    private val duasFlow = MutableStateFlow(DuaCatalog.duas)
     private val selectedSurahIdFlow = MutableStateFlow(1)
     private val selectedReciterIdFlow = MutableStateFlow(ReciterCatalog.OFFLINE_RECITER_ID)
+    private val selectedDuaIdFlow = MutableStateFlow(1)
     private val lastSavedPositionMsFlow = MutableStateFlow(0L)
     private val lastSavedVerseFlow = MutableStateFlow(1)
+    private val lastSavedDuaPositionMsFlow = MutableStateFlow(0L)
+    private val lastSavedDuaPhraseIndexFlow = MutableStateFlow(1)
     private val repeatVerseTargetFlow = MutableStateFlow<Int?>(null)
+    private val repeatDuaPhraseTargetFlow = MutableStateFlow<Int?>(null)
+    private val voiceSearchUiStateFlow = MutableStateFlow<VoiceSearchUiState>(VoiceSearchUiState.Idle)
+    private val _voiceAutoOpenSurahEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val voiceAutoOpenSurahEvents: SharedFlow<Int> = _voiceAutoOpenSurahEvents.asSharedFlow()
+
+    private var voiceSessionJob: Job? = null
+    private var voiceSessionToken = 0L
 
     private var lastPersistedTimestampMs = 0L
+    private var lastPersistedDuaTimestampMs = 0L
     private var lastLoopSeekTimestampMs = 0L
+    private var lastDuaLoopSeekTimestampMs = 0L
+    private var wasOfflineErrorVisible = false
 
     private val playbackAndSelectionFlow = combine(
         corpusReadyFlow,
@@ -86,6 +151,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         PlaybackSelectionSnapshot(corpusReady, surahs, surahId, reciterId, player)
     }
 
+    private val duaSelectionFlow = combine(
+        duaCatalogReadyFlow,
+        duasFlow,
+        selectedDuaIdFlow,
+        lastSavedDuaPositionMsFlow,
+        repeatDuaPhraseTargetFlow
+    ) { duaReady, duas, duaId, fallbackDuaPos, repeatDuaPhrase ->
+        DuaSelectionSnapshot(duaReady, duas, duaId, fallbackDuaPos, repeatDuaPhrase)
+    }
+
     private val downloadStateFlow = combine(
         downloadTracker.downloadedKeys,
         downloadTracker.downloadingProgress,
@@ -94,23 +169,52 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         DownloadStateSnapshot(downloadedKeys, progressMap, failedKey)
     }
 
+    private val promptBaseFlow = combine(
+        promptPlayer.activePromptKey,
+        promptPlayer.activeSurahSpeakerId,
+        promptPlayer.activeDuaSpeakerId,
+        promptPlayer.showHomeGuideDialog,
+        promptPlayer.ttsUnavailablePrompt
+    ) { activePrompt, speakingSurahId, speakingDuaId, showGuideDialog, ttsUnavailable ->
+        PromptBaseSnapshot(activePrompt, speakingSurahId, speakingDuaId, showGuideDialog, ttsUnavailable)
+    }
+
+    private val promptStateFlow = combine(
+        promptBaseFlow,
+        voiceSearchUiStateFlow
+    ) { base, voiceSearchUi ->
+        PromptStateSnapshot(
+            activePromptKey = base.activePromptKey,
+            speakingSurahId = base.speakingSurahId,
+            speakingDuaSpeakerId = base.speakingDuaSpeakerId,
+            showHomeGuideDialog = base.showHomeGuideDialog,
+            ttsUnavailablePrompt = base.ttsUnavailablePrompt,
+            voiceSearchUiState = voiceSearchUi
+        )
+    }
+
     private val prefsFlow = combine(
         resumeDataStore.accessibilityPrefsFlow,
         repeatVerseTargetFlow,
         lastSavedPositionMsFlow,
-        loadedTimingRecitersFlow
-    ) { accessPrefs, repeatVerse, fallbackPos, loadedTimings ->
-        PrefsSnapshot(accessPrefs, repeatVerse, fallbackPos, loadedTimings)
+        loadedTimingRecitersFlow,
+        promptStateFlow
+    ) { accessPrefs, repeatVerse, fallbackPos, loadedTimings, promptState ->
+        PrefsSnapshot(accessPrefs, repeatVerse, fallbackPos, loadedTimings, promptState)
     }
 
     val uiState: StateFlow<QuranUiState> = combine(
         playbackAndSelectionFlow,
+        duaSelectionFlow,
         downloadStateFlow,
         prefsFlow
-    ) { sel, dl, prefs ->
+    ) { sel, duaSel, dl, prefs ->
         val surah = QuranTextCatalog.getSurahById(sel.surahId)
         val reciter = ReciterCatalog.getById(sel.reciterId)
-        val effectivePos = if (sel.player.surahId == sel.surahId && sel.player.currentPositionMs > 0L) {
+        val isQuranPlayerActive = sel.player.contentMode == AudioContentMode.QURAN
+        val isQuranPlaying = isQuranPlayerActive && sel.player.isPlaying
+        val isQuranBuffering = isQuranPlayerActive && sel.player.isBuffering
+        val effectivePos = if (isQuranPlayerActive && sel.player.surahId == sel.surahId && sel.player.currentPositionMs > 0L) {
             sel.player.currentPositionMs
         } else {
             prefs.fallbackPos
@@ -134,9 +238,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             lastSavedVerseFlow.value
         }
 
-        // Handle Ayah Repeat Loop cleanly during 40ms position updates
         val loopTargetVerse = prefs.repeatVerse
-        if (supportsHighlight && sel.player.isPlaying && loopTargetVerse != null) {
+        if (supportsHighlight && isQuranPlaying && loopTargetVerse != null) {
             val bounds = timingRepository.getVerseTimeBounds(sel.surahId, loopTargetVerse, reciter.id)
             if (bounds != null && effectivePos >= bounds.second &&
                 System.currentTimeMillis() - lastLoopSeekTimestampMs > 400L
@@ -146,7 +249,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        if (sel.player.isPlaying && kotlin.math.abs(effectivePos - lastPersistedTimestampMs) >= 1500L) {
+        if (isQuranPlaying && kotlin.math.abs(effectivePos - lastPersistedTimestampMs) >= 1500L) {
             lastPersistedTimestampMs = effectivePos
             viewModelScope.launch {
                 resumeDataStore.savePlaybackPosition(
@@ -194,9 +297,74 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 currentSurahProgressReciters[r.id] = pct
             }
         }
+        val offlineFallbackReciter = selectOfflineFallbackReciter(
+            currentReciterId = reciter.id,
+            readyReciterIdsForCurrentSurah = currentSurahReadyReciters
+        )
 
-        val quickIds = listOf(1, 36, 55, 67, 112, 113, 114)
-        val quickSurahs = quickIds.mapNotNull { id -> sel.surahs.firstOrNull { it.id == id } }
+        val quickSurahs = FAVORITE_SURAH_IDS.mapNotNull { id ->
+            sel.surahs.firstOrNull { it.id == id }
+        }
+
+        val currentDua = DuaCatalog.getDuaById(duaSel.duaId)
+        val isDuaPlayerActive = sel.player.contentMode == AudioContentMode.DUA
+        val isDuaPlaying = isDuaPlayerActive && sel.player.isPlaying
+        val isDuaBuffering = isDuaPlayerActive && sel.player.isBuffering
+        val effectiveDuaPos = if (isDuaPlayerActive && sel.player.duaId == currentDua.id && sel.player.currentPositionMs > 0L) {
+            sel.player.currentPositionMs
+        } else {
+            duaSel.fallbackDuaPos
+        }
+
+        val activeDuaPhrase = if (duaSel.duaReady && currentDua.hasPhraseTiming) {
+            DuaCatalog.findActivePhraseIndex(currentDua, effectiveDuaPos) ?: lastSavedDuaPhraseIndexFlow.value
+        } else {
+            lastSavedDuaPhraseIndexFlow.value
+        }.coerceIn(1, currentDua.phrases.size.coerceAtLeast(1))
+
+        val loopTargetDuaPhrase = duaSel.repeatDuaPhrase
+        if (duaSel.duaReady && currentDua.hasPhraseTiming && isDuaPlaying && loopTargetDuaPhrase != null) {
+            val bounds = DuaCatalog.getPhraseBounds(currentDua, loopTargetDuaPhrase)
+            if (bounds != null && effectiveDuaPos >= bounds.second &&
+                System.currentTimeMillis() - lastDuaLoopSeekTimestampMs > 400L
+            ) {
+                lastDuaLoopSeekTimestampMs = System.currentTimeMillis()
+                playerController.seekTo(bounds.first)
+            }
+        }
+
+        if (isDuaPlaying && kotlin.math.abs(effectiveDuaPos - lastPersistedDuaTimestampMs) >= 1500L) {
+            lastPersistedDuaTimestampMs = effectiveDuaPos
+            lastSavedDuaPhraseIndexFlow.value = activeDuaPhrase
+            viewModelScope.launch {
+                resumeDataStore.saveDuaPlaybackPosition(
+                    duaId = currentDua.id,
+                    phraseIndex = activeDuaPhrase,
+                    positionMs = effectiveDuaPos
+                )
+            }
+        }
+
+        val downloadedDuaIds = mutableSetOf<Int>()
+        val progressByDuaId = mutableMapOf<Int, Float>()
+        for (d in duaSel.duas) {
+            val key = d.downloadKey()
+            if (key in dl.downloadedKeys) {
+                downloadedDuaIds.add(d.id)
+            }
+            dl.progressMap[key]?.let { pct ->
+                progressByDuaId[d.id] = pct
+            }
+        }
+
+        val isOfflineForDua = (sel.player.isOfflineConnectionError && isDuaPlayerActive) ||
+            (dl.failedKey?.startsWith("dua_") == true)
+
+        val isOfflineVisible = sel.player.isOfflineConnectionError || dl.failedKey != null
+        if (isOfflineVisible && !wasOfflineErrorVisible) {
+            promptPlayer.playPrompt(PROMPT_NO_INTERNET)
+        }
+        wasOfflineErrorVisible = isOfflineVisible
 
         QuranUiState(
             currentSurah = surah,
@@ -204,15 +372,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             reciters = ReciterCatalog.reciters,
             surahs = sel.surahs,
             quickAccessSurahs = quickSurahs,
-            isPlaying = sel.player.isPlaying,
-            isBuffering = sel.player.isBuffering,
+            isPlaying = isQuranPlaying,
+            isBuffering = isQuranBuffering,
             currentPositionMs = effectivePos,
-            durationMs = sel.player.durationMs,
+            durationMs = if (isQuranPlayerActive) sel.player.durationMs else 0L,
             activeVerseNumber = activeVerse.coerceIn(1, surah.verses.size),
             activeWordStartIndex = activeSeg?.wordStartIndex ?: -1,
             activeWordEndIndex = activeSeg?.wordEndIndex ?: -1,
             hasWordTimingForCurrentSurah = supportsHighlight,
-            isOfflineErrorVisible = sel.player.isOfflineConnectionError || dl.failedKey != null,
+            isOfflineErrorVisible = isOfflineVisible,
             timingLoaded = sel.corpusReady,
             bundledSurahIds = bundledForCurrent,
             downloadedSurahIds = downloadedForCurrent,
@@ -225,36 +393,89 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             isCurrentSurahDownloaded = surah.id in downloadedForCurrent,
             isCurrentSurahOfflineReady = surah.id in offlineReadyForCurrent,
             currentSurahDownloadProgress = progressBySurah[surah.id],
+            offlineFallbackReciter = offlineFallbackReciter,
             arabicFontSizeSp = prefs.accessPrefs.arabicFontSizeSp,
             playbackSpeed = prefs.accessPrefs.playbackSpeed,
+            isSlowModeEnabled = prefs.accessPrefs.playbackSpeed < 0.9f,
             themeMode = prefs.accessPrefs.themeMode,
             isRepeatVerseEnabled = loopTargetVerse != null,
-            repeatedVerseNumber = loopTargetVerse
+            repeatedVerseNumber = loopTargetVerse,
+            isHomeGuideSpeaking = prefs.promptState.activePromptKey == PROMPT_GUIDE_HOME,
+            isDuaHomeGuideSpeaking = prefs.promptState.activePromptKey == PROMPT_GUIDE_DUA_HOME,
+            speakingSurahId = prefs.promptState.speakingSurahId,
+            speakingDuaId = prefs.promptState.speakingDuaSpeakerId,
+            isHomeGuideDialogVisible = prefs.promptState.showHomeGuideDialog,
+            isTtsUnavailableDialogVisible = prefs.promptState.ttsUnavailablePrompt,
+            hasRequestedMicPermission = prefs.accessPrefs.hasRequestedMicPermission,
+            voiceSearchUiState = prefs.promptState.voiceSearchUiState,
+            duas = duaSel.duas,
+            currentDua = currentDua,
+            favoriteDuas = duaSel.duas.filter { it.isFavorite },
+            duaCatalogLoaded = duaSel.duaReady,
+            activeContentMode = sel.player.contentMode,
+            isDuaPlaying = isDuaPlaying,
+            isDuaBuffering = isDuaBuffering,
+            duaPositionMs = effectiveDuaPos,
+            duaDurationMs = if (isDuaPlayerActive) sel.player.durationMs else 0L,
+            activeDuaPhraseIndex = activeDuaPhrase,
+            downloadedDuaIds = downloadedDuaIds,
+            downloadingDuaProgressById = progressByDuaId,
+            isRepeatDuaPhraseEnabled = loopTargetDuaPhrase != null,
+            repeatedDuaPhraseIndex = loopTargetDuaPhrase,
+            isOfflineErrorForDua = isOfflineForDua
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, QuranUiState())
 
     init {
         viewModelScope.launch {
+            playerController.activeSessionRestored.collect { restored ->
+                when (restored.contentMode) {
+                    AudioContentMode.QURAN -> {
+                        val reciter = ReciterCatalog.getById(restored.reciterId)
+                        selectedSurahIdFlow.value = restored.surahId
+                        selectedReciterIdFlow.value = reciter.id
+                        lastSavedPositionMsFlow.value = restored.currentPositionMs
+                        ensureTimingLoaded(reciter.id)
+                    }
+                    AudioContentMode.DUA -> {
+                        selectedDuaIdFlow.value = DuaCatalog.getDuaById(restored.duaId).id
+                        lastSavedDuaPositionMsFlow.value = restored.currentPositionMs
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
             val allSurahs = QuranTextCatalog.ensureLoaded(getApplication())
             surahsFlow.value = allSurahs
             corpusReadyFlow.value = true
 
+            val allDuas = DuaCatalog.ensureLoaded(getApplication())
+            duasFlow.value = allDuas
+            duaCatalogReadyFlow.value = true
+
             val saved = resumeDataStore.resumeStateFlow.first()
+            val savedDua = resumeDataStore.duaResumeStateFlow.first()
             val resolvedReciter = ReciterCatalog.getById(saved.reciterId)
             val accessPrefs = resumeDataStore.accessibilityPrefsFlow.first()
+
             selectedSurahIdFlow.value = saved.surahId
             selectedReciterIdFlow.value = resolvedReciter.id
             lastSavedPositionMsFlow.value = saved.positionMs
             lastSavedVerseFlow.value = saved.verseNumber
+
+            selectedDuaIdFlow.value = DuaCatalog.getDuaById(savedDua.duaId).id
+            lastSavedDuaPositionMsFlow.value = savedDua.positionMs
+            lastSavedDuaPhraseIndexFlow.value = savedDua.phraseIndex
+
             playerController.setPlaybackSpeed(accessPrefs.playbackSpeed)
 
             ensureTimingLoaded(resolvedReciter.id)
 
-            playerController.loadSurah(
+            playerController.loadSurahIfIdle(
                 surahId = saved.surahId,
                 reciterId = resolvedReciter.id,
-                startPositionMs = saved.positionMs,
-                autoPlay = false
+                startPositionMs = saved.positionMs
             )
         }
     }
@@ -267,16 +488,363 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onPlayHomeGuide() {
+        pauseAnyActivePlayback()
+        promptPlayer.playPrompt(PROMPT_GUIDE_HOME)
+    }
+
+    fun onPlayDuaHomeGuide() {
+        pauseAnyActivePlayback()
+        promptPlayer.playPrompt(PROMPT_GUIDE_DUA_HOME)
+    }
+
+    fun onPlayDuaName(duaId: Int) {
+        pauseAnyActivePlayback()
+        val dua = DuaCatalog.getDuaById(duaId)
+        promptPlayer.playDuaName(
+            duaId = duaId,
+            persianTitle = dua.persianTitle,
+            arabicTitle = dua.arabicTitle
+        )
+    }
+
+    private fun pauseAnyActivePlayback() {
+        if (uiState.value.isPlaying) {
+            saveCurrentPositionNow()
+            playerController.pause()
+        } else if (uiState.value.isDuaPlaying) {
+            saveCurrentDuaPositionNow()
+            playerController.pause()
+        }
+    }
+
+    fun onPlaySurahName(surahId: Int) {
+        pauseAnyActivePlayback()
+        val surah = QuranTextCatalog.getSurahById(surahId)
+        val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
+        promptPlayer.playSurahName(
+            surahId = surahId,
+            persianShortName = shortName,
+            arabicName = surah.arabicName
+        )
+    }
+
+    fun onPlayVoicePrompt(promptKey: String) {
+        promptPlayer.playPrompt(promptKey)
+    }
+
+    fun onVoiceSearchButtonClicked(hasMicPermission: Boolean) {
+        pauseQuranForVoiceAction()
+        promptPlayer.stop()
+        if (!hasMicPermission) {
+            if (!uiState.value.hasRequestedMicPermission) {
+                voiceSearchUiStateFlow.value = VoiceSearchUiState.MicPermissionExplanation
+                promptPlayer.playPrompt(PROMPT_MIC_PERMISSION_EXPLAIN)
+            } else {
+                // First-time permission request already happened previously; avoid nagging system dialog
+                promptPlayer.playPrompt(PROMPT_MIC_PERMISSION_EXPLAIN)
+            }
+            return
+        }
+        beginOfflineVoiceListening()
+    }
+
+    fun onConfirmMicPermissionExplanation() {
+        promptPlayer.stop()
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+        viewModelScope.launch {
+            resumeDataStore.markMicPermissionRequested()
+        }
+    }
+
+    fun onCancelMicPermissionExplanation() {
+        promptPlayer.stop()
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+    }
+
+    fun onMicPermissionResult(granted: Boolean) {
+        if (granted) {
+            beginOfflineVoiceListening()
+        } else {
+            voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+        }
+    }
+
+    fun beginOfflineVoiceListening() {
+        voiceSessionJob?.cancel()
+        voskRecognizer.stopListening()
+        pauseQuranForVoiceAction()
+
+        val token = ++voiceSessionToken
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.Listening(isPreparingModel = true)
+
+        voiceSessionJob = viewModelScope.launch {
+            val surahs = uiState.value.surahs
+            val modelDeferred = async(Dispatchers.IO) {
+                runCatching { voskRecognizer.ensureModelLoaded() }.getOrNull()
+            }
+            val promptDone = CompletableDeferred<Unit>()
+            promptPlayer.playPrompt(PROMPT_VOICE_LISTEN) {
+                promptDone.complete(Unit)
+            }
+            withTimeoutOrNull(3200L) {
+                promptDone.await()
+            }
+            val loadedModel = modelDeferred.await()
+            if (token != voiceSessionToken) return@launch
+            if (loadedModel == null) {
+                voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+                promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND)
+                return@launch
+            }
+
+            voiceSearchUiStateFlow.value = VoiceSearchUiState.Listening(isPreparingModel = false)
+            runCatching {
+                voskRecognizer.startListening(surahs) { outcome ->
+                    if (token != voiceSessionToken) return@startListening
+                    when (outcome) {
+                        is VoiceRecognitionOutcome.Confident -> {
+                            voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+                            _voiceAutoOpenSurahEvents.tryEmit(outcome.surah.id)
+                        }
+                        is VoiceRecognitionOutcome.Ambiguous -> {
+                            voiceSearchUiStateFlow.value = VoiceSearchUiState.AmbiguousCandidates(outcome.candidates)
+                            promptPlayer.playPrompt(PROMPT_VOICE_CHOOSE_OPTION)
+                        }
+                        is VoiceRecognitionOutcome.NothingHeard -> {
+                            voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+                            promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND)
+                        }
+                    }
+                }
+            }.onFailure {
+                if (token == voiceSessionToken) {
+                    voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+                    promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND)
+                }
+            }
+        }
+    }
+
+    fun onStopVoiceListening() {
+        voiceSessionToken++
+        voiceSessionJob?.cancel()
+        voiceSessionJob = null
+        voskRecognizer.stopListening()
+        promptPlayer.stop()
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+    }
+
+    fun onDismissVoiceCandidates() {
+        promptPlayer.stop()
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+    }
+
+    fun onSelectSurahWithNameAnnouncement(surahId: Int) {
+        onDismissVoiceCandidates()
+        onSelectSurah(surahId, autoPlay = false)
+        val surah = QuranTextCatalog.getSurahById(surahId)
+        val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
+        promptPlayer.playSurahName(
+            surahId = surahId,
+            persianShortName = shortName,
+            arabicName = surah.arabicName,
+            allowToggleStop = false
+        ) {
+            val state = uiState.value
+            if (state.currentSurah.id == surahId && !state.isPlaying) {
+                playerController.loadSurah(
+                    surahId = surahId,
+                    reciterId = state.selectedReciter.id,
+                    startPositionMs = 0L,
+                    autoPlay = true
+                )
+            }
+        }
+    }
+
+    private fun pauseQuranForVoiceAction() {
+        if (uiState.value.isPlaying) {
+            saveCurrentPositionNow()
+            playerController.pause()
+        }
+    }
+
+    fun onDismissHomeGuideDialog() {
+        promptPlayer.dismissHomeGuideDialog()
+    }
+
+    fun onDismissTtsUnavailableDialog() {
+        promptPlayer.dismissTtsUnavailablePrompt()
+    }
+
+    fun onResumeSavedReading() {
+        val state = uiState.value
+        ensureTimingLoaded(state.selectedReciter.id)
+        if (!state.isPlaying) {
+            playerController.loadSurah(
+                surahId = state.currentSurah.id,
+                reciterId = state.selectedReciter.id,
+                startPositionMs = state.currentPositionMs,
+                autoPlay = true
+            )
+        }
+    }
+
     fun onTogglePlayPause() {
         val state = uiState.value
         if (state.isPlaying) {
             saveCurrentPositionNow()
+        } else if (state.isDuaPlaying) {
+            saveCurrentDuaPositionNow()
         }
         playerController.togglePlayPause(
             surahId = state.currentSurah.id,
             reciterId = state.selectedReciter.id,
             fallbackPositionMs = state.currentPositionMs
         )
+    }
+
+    fun onResumeSavedDua() {
+        val state = uiState.value
+        if (!state.isDuaPlaying) {
+            playerController.loadDua(
+                dua = state.currentDua,
+                startPositionMs = state.duaPositionMs,
+                autoPlay = true
+            )
+        }
+    }
+
+    fun onToggleDuaPlayPause() {
+        val state = uiState.value
+        if (state.isDuaPlaying) {
+            saveCurrentDuaPositionNow()
+        } else if (state.isPlaying) {
+            saveCurrentPositionNow()
+        }
+        playerController.toggleDuaPlayPause(
+            dua = state.currentDua,
+            fallbackPositionMs = state.duaPositionMs
+        )
+    }
+
+    fun onSelectDua(duaId: Int, autoPlay: Boolean = true) {
+        val dua = DuaCatalog.getDuaById(duaId)
+        selectedDuaIdFlow.value = dua.id
+        lastSavedDuaPositionMsFlow.value = 0L
+        lastSavedDuaPhraseIndexFlow.value = 1
+        lastPersistedDuaTimestampMs = 0L
+        repeatDuaPhraseTargetFlow.value = null
+
+        viewModelScope.launch {
+            resumeDataStore.saveDuaPlaybackPosition(dua.id, 1, 0L)
+        }
+        playerController.loadDua(
+            dua = dua,
+            startPositionMs = 0L,
+            autoPlay = autoPlay
+        )
+    }
+
+    fun onPreviousDua() {
+        val prevId = DuaCatalog.getPreviousDuaId(uiState.value.currentDua.id)
+        onSelectDua(prevId, autoPlay = uiState.value.isDuaPlaying)
+    }
+
+    fun onNextDua() {
+        val nextId = DuaCatalog.getNextDuaId(uiState.value.currentDua.id)
+        onSelectDua(nextId, autoPlay = uiState.value.isDuaPlaying)
+    }
+
+    fun onTapDuaPhrase(phraseIndex: Int) {
+        val state = uiState.value
+        val dua = state.currentDua
+        lastSavedDuaPhraseIndexFlow.value = phraseIndex
+        if (dua.hasPhraseTiming) {
+            val startMs = DuaCatalog.getPhraseStartMs(dua, phraseIndex) ?: return
+            lastSavedDuaPositionMsFlow.value = startMs
+            if (repeatDuaPhraseTargetFlow.value != null) {
+                repeatDuaPhraseTargetFlow.value = phraseIndex
+            }
+            val playerState = playerController.state.value
+            if (playerState.contentMode != AudioContentMode.DUA ||
+                playerState.duaId != dua.id ||
+                !playerState.isPlaying
+            ) {
+                playerController.loadDua(
+                    dua = dua,
+                    startPositionMs = startMs,
+                    autoPlay = true
+                )
+            } else {
+                playerController.seekTo(startMs)
+            }
+            saveCurrentDuaPositionNow(explicitPos = startMs, explicitPhrase = phraseIndex)
+        } else {
+            saveCurrentDuaPositionNow(explicitPos = state.duaPositionMs, explicitPhrase = phraseIndex)
+        }
+    }
+
+    fun onToggleRepeatDuaPhrase() {
+        val state = uiState.value
+        if (!state.currentDua.hasPhraseTiming) return
+        val currentTarget = repeatDuaPhraseTargetFlow.value
+        val enableRepeat = currentTarget == null
+        repeatDuaPhraseTargetFlow.value = if (enableRepeat) state.activeDuaPhraseIndex else null
+        promptPlayer.playPrompt(if (enableRepeat) PROMPT_REPEAT_ON else PROMPT_REPEAT_OFF)
+    }
+
+    fun onDownloadDua(duaId: Int) {
+        val dua = DuaCatalog.getDuaById(duaId)
+        val state = uiState.value
+        if (dua.id in state.downloadedDuaIds || dua.id in state.downloadingDuaProgressById) return
+        if (!playerController.isNetworkAvailable()) {
+            playerController.loadDua(dua = dua, startPositionMs = 0L, autoPlay = true)
+            return
+        }
+        downloadTracker.startDuaDownload(dua)
+    }
+
+    fun onDownloadSyncedDuasBatch() {
+        val state = uiState.value
+        val pending = state.duas.filter { dua ->
+            dua.hasPhraseTiming &&
+                dua.id !in state.downloadedDuaIds &&
+                dua.id !in state.downloadingDuaProgressById
+        }
+        if (pending.isEmpty()) return
+        if (!playerController.isNetworkAvailable()) {
+            playerController.loadDua(dua = pending.first(), startPositionMs = 0L, autoPlay = true)
+            return
+        }
+        for (dua in pending) {
+            downloadTracker.startDuaDownload(dua)
+        }
+    }
+
+    fun onRemoveDuaDownload(duaId: Int) {
+        val dua = DuaCatalog.getDuaById(duaId)
+        downloadTracker.removeDuaDownload(dua)
+    }
+
+    fun onCancelDuaDownload(duaId: Int) {
+        val dua = DuaCatalog.getDuaById(duaId)
+        downloadTracker.cancelDuaDownload(dua)
+    }
+
+    fun onCancelAllDuaDownloads() {
+        val keys = uiState.value.downloadingDuaProgressById.keys.map {
+            DuaCatalog.getDuaById(it).downloadKey()
+        }
+        downloadTracker.cancelDownloadsByKeys(keys)
+    }
+
+    fun onClearAllDuaDownloads() {
+        val state = uiState.value
+        for (duaId in state.downloadedDuaIds) {
+            downloadTracker.removeDuaDownload(DuaCatalog.getDuaById(duaId))
+        }
     }
 
     fun onSelectSurah(surahId: Int, autoPlay: Boolean = true) {
@@ -287,6 +855,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         repeatVerseTargetFlow.value = null
 
         val reciterId = selectedReciterIdFlow.value
+        ensureTimingLoaded(reciterId)
         viewModelScope.launch {
             resumeDataStore.savePlaybackPosition(surahId, 1, 0L, reciterId)
         }
@@ -308,10 +877,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         onSelectSurah(nextId, autoPlay = uiState.value.isPlaying)
     }
 
-    fun onSeekTo(positionMs: Long) {
-        lastSavedPositionMsFlow.value = positionMs
-        playerController.seekTo(positionMs)
-        saveCurrentPositionNow(explicitPos = positionMs)
+    fun onTapVerse(verseNumber: Int) {
+        onTapWord(verseNumber = verseNumber, wordIndex = 0)
     }
 
     fun onTapWord(verseNumber: Int, wordIndex: Int) {
@@ -331,7 +898,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         if (playerState.surahId != surahId || !playerState.isPlaying) {
             playerController.loadSurah(
                 surahId = surahId,
-                reciterId = uiState.value.selectedReciter.id,
+                reciterId = reciterId,
                 startPositionMs = startMs,
                 autoPlay = true
             )
@@ -355,22 +922,19 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { resumeDataStore.saveFontSize(prev) }
     }
 
-    fun onCyclePlaybackSpeed() {
-        val speeds = listOf(0.8f, 1.0f, 1.2f)
-        val current = uiState.value.playbackSpeed
-        val idx = speeds.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }
-        val next = speeds[(idx + 1) % speeds.size]
-        playerController.setPlaybackSpeed(next)
-        viewModelScope.launch { resumeDataStore.savePlaybackSpeed(next) }
+    fun onToggleSlowMode() {
+        val enableSlow = !uiState.value.isSlowModeEnabled
+        val nextSpeed = if (enableSlow) SLOW_PLAYBACK_SPEED else NORMAL_PLAYBACK_SPEED
+        playerController.setPlaybackSpeed(nextSpeed)
+        viewModelScope.launch { resumeDataStore.savePlaybackSpeed(nextSpeed) }
+        promptPlayer.playPrompt(if (enableSlow) PROMPT_SLOW_ON else PROMPT_SLOW_OFF)
     }
 
     fun onToggleRepeatVerse() {
         val currentTarget = repeatVerseTargetFlow.value
-        if (currentTarget != null) {
-            repeatVerseTargetFlow.value = null
-        } else {
-            repeatVerseTargetFlow.value = uiState.value.activeVerseNumber
-        }
+        val enableRepeat = currentTarget == null
+        repeatVerseTargetFlow.value = if (enableRepeat) uiState.value.activeVerseNumber else null
+        promptPlayer.playPrompt(if (enableRepeat) PROMPT_REPEAT_ON else PROMPT_REPEAT_OFF)
     }
 
     fun onCycleThemeMode() {
@@ -380,7 +944,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { resumeDataStore.saveThemeMode(next) }
     }
 
-    fun onSelectReciter(reciter: ReciterInfo, autoPlay: Boolean = true) {
+    fun onSetThemeMode(mode: String) {
+        viewModelScope.launch { resumeDataStore.saveThemeMode(mode) }
+    }
+
+    fun onSelectReciter(reciter: ReciterInfo, autoPlay: Boolean = false) {
         val surahId = uiState.value.currentSurah.id
         val currentPos = uiState.value.currentPositionMs
         ensureTimingLoaded(reciter.id)
@@ -388,7 +956,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val isReadyOffline = surahId in (if (reciter.isOfflinePrimary) playerController.getBundledOfflineSurahIds() else emptySet()) ||
             reciter.downloadKey(surahId) in downloadTracker.downloadedKeys.value
 
-        if (autoPlay && !reciter.isOfflinePrimary && !isReadyOffline) {
+        if (autoPlay && !isReadyOffline) {
             val cdnUrl = reciter.buildCdnUrl(surahId)
             val isCached = QuranCacheProvider.isUrlCached(getApplication(), cdnUrl)
             if (!isCached && !playerController.isNetworkAvailable()) {
@@ -435,10 +1003,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         downloadTracker.startDownload(reciter, surah)
     }
 
+    fun onDownloadFavoriteSurahsBatch() {
+        startBatchDownload(listOf(1, 36, 55, 56, 67))
+    }
+
     fun onDownloadShortSurahsBatch() {
+        startBatchDownload((78..114).toList())
+    }
+
+    private fun startBatchDownload(targetIds: List<Int>) {
         val state = uiState.value
         val reciter = state.selectedReciter
-        val pendingIds = (93..114).filter { id ->
+        val pendingIds = targetIds.filter { id ->
             id !in state.offlineReadySurahIds && id !in state.downloadProgressBySurahId
         }
         if (pendingIds.isEmpty()) return
@@ -464,17 +1040,38 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         downloadTracker.removeDownload(reciter, surah)
     }
 
+    fun onCancelSurahDownload(surahId: Int, reciter: ReciterInfo = uiState.value.selectedReciter) {
+        val surah = QuranTextCatalog.getSurahById(surahId)
+        downloadTracker.cancelDownload(reciter, surah)
+    }
+
+    fun onCancelAllSurahDownloadsForSelectedReciter() {
+        val state = uiState.value
+        val reciter = state.selectedReciter
+        val keys = state.downloadProgressBySurahId.keys.map { reciter.downloadKey(it) }
+        downloadTracker.cancelDownloadsByKeys(keys)
+    }
+
+    fun onClearAllDownloadsForSelectedReciter() {
+        val state = uiState.value
+        val reciter = state.selectedReciter
+        for (surahId in state.downloadedSurahIds) {
+            downloadTracker.removeDownload(reciter, QuranTextCatalog.getSurahById(surahId))
+        }
+    }
+
     fun onFallbackToOfflineReciter() {
+        val fallback = uiState.value.offlineFallbackReciter ?: return
         playerController.clearOfflineError()
         downloadTracker.clearFailedState()
-        val offlineReciter = ReciterCatalog.getById(ReciterCatalog.OFFLINE_RECITER_ID)
-        selectedReciterIdFlow.value = offlineReciter.id
+        selectedReciterIdFlow.value = fallback.id
+        ensureTimingLoaded(fallback.id)
         viewModelScope.launch {
-            resumeDataStore.saveReciter(offlineReciter.id)
+            resumeDataStore.saveReciter(fallback.id)
         }
         playerController.loadSurah(
             surahId = uiState.value.currentSurah.id,
-            reciterId = offlineReciter.id,
+            reciterId = fallback.id,
             startPositionMs = uiState.value.currentPositionMs,
             autoPlay = true
         )
@@ -502,8 +1099,31 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun saveCurrentDuaPositionNow(
+        explicitPos: Long? = null,
+        explicitPhrase: Int? = null
+    ) {
+        val state = uiState.value
+        val pos = explicitPos ?: state.duaPositionMs
+        val phrase = explicitPhrase ?: state.activeDuaPhraseIndex
+        viewModelScope.launch {
+            resumeDataStore.saveDuaPlaybackPosition(
+                duaId = state.currentDua.id,
+                phraseIndex = phrase,
+                positionMs = pos
+            )
+        }
+    }
+
     override fun onCleared() {
-        saveCurrentPositionNow()
+        if (uiState.value.activeContentMode == AudioContentMode.DUA) {
+            saveCurrentDuaPositionNow()
+        } else {
+            saveCurrentPositionNow()
+        }
+        voiceSessionJob?.cancel()
+        voskRecognizer.release()
+        promptPlayer.release()
         downloadTracker.release()
         playerController.release()
         super.onCleared()
@@ -517,20 +1137,73 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val player: com.example.player.PlayerSnapshot
     )
 
+    private data class DuaSelectionSnapshot(
+        val duaReady: Boolean,
+        val duas: List<DuaInfo>,
+        val duaId: Int,
+        val fallbackDuaPos: Long,
+        val repeatDuaPhrase: Int?
+    )
+
     private data class DownloadStateSnapshot(
         val downloadedKeys: Set<String>,
         val progressMap: Map<String, Float>,
         val failedKey: String?
     )
 
+    private data class PromptBaseSnapshot(
+        val activePromptKey: String?,
+        val speakingSurahId: Int?,
+        val speakingDuaSpeakerId: Int?,
+        val showHomeGuideDialog: Boolean,
+        val ttsUnavailablePrompt: Boolean
+    )
+
+    private data class PromptStateSnapshot(
+        val activePromptKey: String?,
+        val speakingSurahId: Int?,
+        val speakingDuaSpeakerId: Int?,
+        val showHomeGuideDialog: Boolean,
+        val ttsUnavailablePrompt: Boolean,
+        val voiceSearchUiState: VoiceSearchUiState
+    )
+
     private data class PrefsSnapshot(
         val accessPrefs: UserAccessibilityPrefs,
         val repeatVerse: Int?,
         val fallbackPos: Long,
-        val loadedTimings: Set<String>
+        val loadedTimings: Set<String>,
+        val promptState: PromptStateSnapshot
     )
 
     companion object {
+        val FAVORITE_SURAH_IDS = listOf(36, 55, 56, 67)
+        const val SLOW_PLAYBACK_SPEED = 0.78f
+        const val NORMAL_PLAYBACK_SPEED = 1.0f
+
+        const val PROMPT_GUIDE_HOME = "guide_home"
+        const val PROMPT_GUIDE_DUA_HOME = "guide_dua_home"
+        const val PROMPT_SLOW_ON = "slow_on"
+        const val PROMPT_SLOW_OFF = "slow_off"
+        const val PROMPT_REPEAT_ON = "repeat_on"
+        const val PROMPT_REPEAT_OFF = "repeat_off"
+        const val PROMPT_VOICE_LISTEN = "voice_listen"
+        const val PROMPT_VOICE_NOT_FOUND = "voice_not_found"
+        const val PROMPT_VOICE_CHOOSE_OPTION = "voice_choose_option"
+        const val PROMPT_MIC_PERMISSION_EXPLAIN = "mic_permission_explain"
+        const val PROMPT_NO_INTERNET = "no_internet"
+
+        fun selectOfflineFallbackReciter(
+            currentReciterId: String,
+            readyReciterIdsForCurrentSurah: Set<String>,
+            reciters: List<ReciterInfo> = ReciterCatalog.reciters
+        ): ReciterInfo? {
+            return reciters
+                .filter { it.id != currentReciterId && it.id in readyReciterIdsForCurrentSurah }
+                .sortedByDescending { it.isOfflinePrimary }
+                .firstOrNull()
+        }
+
         fun factory(application: Application): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
