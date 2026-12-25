@@ -21,6 +21,7 @@ import com.example.player.QuranCacheProvider
 import com.example.player.QuranDownloadTracker
 import com.example.player.QuranPlayerController
 import com.example.repository.TimingRepository
+import com.example.voice.VoiceDuaRecognitionOutcome
 import com.example.voice.VoiceRecognitionOutcome
 import com.example.voice.VoiceSurahMatcher
 import com.example.voice.VoskSurahRecognizer
@@ -46,7 +47,16 @@ sealed interface VoiceSearchUiState {
     data object Idle : VoiceSearchUiState
     data object MicPermissionExplanation : VoiceSearchUiState
     data class Listening(val isPreparingModel: Boolean = false) : VoiceSearchUiState
+    data class ConfirmMatch(val surah: SurahInfo) : VoiceSearchUiState
     data class AmbiguousCandidates(val candidates: List<SurahInfo>) : VoiceSearchUiState
+}
+
+sealed interface DuaVoiceSearchUiState {
+    data object Idle : DuaVoiceSearchUiState
+    data object MicPermissionExplanation : DuaVoiceSearchUiState
+    data class Listening(val isPreparingModel: Boolean = false) : DuaVoiceSearchUiState
+    data class ConfirmMatch(val dua: DuaInfo) : DuaVoiceSearchUiState
+    data class AmbiguousCandidates(val candidates: List<DuaInfo>) : DuaVoiceSearchUiState
 }
 
 data class QuranUiState(
@@ -91,6 +101,7 @@ data class QuranUiState(
     val isTtsUnavailableDialogVisible: Boolean = false,
     val hasRequestedMicPermission: Boolean = false,
     val voiceSearchUiState: VoiceSearchUiState = VoiceSearchUiState.Idle,
+    val duaVoiceSearchUiState: DuaVoiceSearchUiState = DuaVoiceSearchUiState.Idle,
     // Ad'iyah (Duas) state
     val duas: List<DuaInfo> = DuaCatalog.duas,
     val currentDua: DuaInfo = DuaCatalog.duas.first(),
@@ -148,8 +159,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val selectedDhikrIdFlow = MutableStateFlow(DailyDhikrCatalog.items.first().id)
     private val selectedDhikrCountFlow = MutableStateFlow(0)
     private val voiceSearchUiStateFlow = MutableStateFlow<VoiceSearchUiState>(VoiceSearchUiState.Idle)
-    private val _voiceAutoOpenSurahEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
-    val voiceAutoOpenSurahEvents: SharedFlow<Int> = _voiceAutoOpenSurahEvents.asSharedFlow()
+    private val duaVoiceSearchUiStateFlow = MutableStateFlow<DuaVoiceSearchUiState>(DuaVoiceSearchUiState.Idle)
 
     private var voiceSessionJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -201,15 +211,17 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     private val promptStateFlow = combine(
         promptBaseFlow,
-        voiceSearchUiStateFlow
-    ) { base, voiceSearchUi ->
+        voiceSearchUiStateFlow,
+        duaVoiceSearchUiStateFlow
+    ) { base, voiceSearchUi, duaVoiceSearchUi ->
         PromptStateSnapshot(
             activePromptKey = base.activePromptKey,
             speakingSurahId = base.speakingSurahId,
             speakingDuaSpeakerId = base.speakingDuaSpeakerId,
             showHomeGuideDialog = base.showHomeGuideDialog,
             ttsUnavailablePrompt = base.ttsUnavailablePrompt,
-            voiceSearchUiState = voiceSearchUi
+            voiceSearchUiState = voiceSearchUi,
+            duaVoiceSearchUiState = duaVoiceSearchUi
         )
     }
 
@@ -451,6 +463,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             isTtsUnavailableDialogVisible = prefs.promptState.ttsUnavailablePrompt,
             hasRequestedMicPermission = prefs.accessPrefs.hasRequestedMicPermission,
             voiceSearchUiState = prefs.promptState.voiceSearchUiState,
+            duaVoiceSearchUiState = prefs.promptState.duaVoiceSearchUiState,
             duas = duaSel.duas,
             currentDua = currentDua,
             favoriteDuas = duaSel.duas.filter { it.isFavorite },
@@ -682,12 +695,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                     if (token != voiceSessionToken) return@startListening
                     when (outcome) {
                         is VoiceRecognitionOutcome.Confident -> {
-                            voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
-                            _voiceAutoOpenSurahEvents.tryEmit(outcome.surah.id)
+                            showVoiceMatchConfirmation(outcome.surah)
                         }
                         is VoiceRecognitionOutcome.Ambiguous -> {
-                            voiceSearchUiStateFlow.value = VoiceSearchUiState.AmbiguousCandidates(outcome.candidates)
-                            promptPlayer.playPrompt(PROMPT_VOICE_CHOOSE_OPTION)
+                            if (outcome.candidates.size == 1) {
+                                showVoiceMatchConfirmation(outcome.candidates.first())
+                            } else {
+                                voiceSearchUiStateFlow.value = VoiceSearchUiState.AmbiguousCandidates(outcome.candidates)
+                                promptPlayer.playPrompt(PROMPT_VOICE_CHOOSE_OPTION)
+                            }
                         }
                         is VoiceRecognitionOutcome.NothingHeard -> {
                             voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
@@ -704,6 +720,16 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun showVoiceMatchConfirmation(surah: SurahInfo) {
+        voiceSearchUiStateFlow.value = VoiceSearchUiState.ConfirmMatch(surah)
+        val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
+        promptPlayer.playSurahConfirmation(
+            surahId = surah.id,
+            persianShortName = shortName,
+            arabicName = surah.arabicName
+        )
+    }
+
     fun onStopVoiceListening() {
         voiceSessionToken++
         voiceSessionJob?.cancel()
@@ -716,6 +742,136 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     fun onDismissVoiceCandidates() {
         promptPlayer.stop()
         voiceSearchUiStateFlow.value = VoiceSearchUiState.Idle
+    }
+
+    fun onDuaVoiceSearchButtonClicked(hasMicPermission: Boolean) {
+        pausePlaybackForVoiceAction()
+        promptPlayer.stop()
+        if (!hasMicPermission) {
+            if (!uiState.value.hasRequestedMicPermission) {
+                duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.MicPermissionExplanation
+                promptPlayer.playPrompt(PROMPT_MIC_PERMISSION_EXPLAIN_DUA)
+            } else {
+                promptPlayer.playPrompt(PROMPT_MIC_PERMISSION_EXPLAIN_DUA)
+            }
+            return
+        }
+        beginOfflineDuaVoiceListening()
+    }
+
+    fun onConfirmDuaMicPermissionExplanation() {
+        promptPlayer.stop()
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+        viewModelScope.launch {
+            resumeDataStore.markMicPermissionRequested()
+        }
+    }
+
+    fun onCancelDuaMicPermissionExplanation() {
+        promptPlayer.stop()
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+    }
+
+    fun onDuaMicPermissionResult(granted: Boolean) {
+        if (granted) {
+            beginOfflineDuaVoiceListening()
+        } else {
+            duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+        }
+    }
+
+    fun beginOfflineDuaVoiceListening() {
+        voiceSessionJob?.cancel()
+        voskRecognizer.stopListening()
+        pausePlaybackForVoiceAction()
+
+        val token = ++voiceSessionToken
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Listening(isPreparingModel = true)
+
+        voiceSessionJob = viewModelScope.launch {
+            val duas = uiState.value.duas
+            val modelDeferred = async(Dispatchers.IO) {
+                runCatching { voskRecognizer.ensureModelLoaded() }.getOrNull()
+            }
+            val promptDone = CompletableDeferred<Unit>()
+            promptPlayer.playPrompt(PROMPT_VOICE_LISTEN_DUA) {
+                promptDone.complete(Unit)
+            }
+            withTimeoutOrNull(3200L) {
+                promptDone.await()
+            }
+            val loadedModel = modelDeferred.await()
+            if (token != voiceSessionToken) return@launch
+            if (loadedModel == null) {
+                duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+                promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND_DUA)
+                return@launch
+            }
+
+            duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Listening(isPreparingModel = false)
+            runCatching {
+                voskRecognizer.startListeningForDuas(duas) { outcome ->
+                    if (token != voiceSessionToken) return@startListeningForDuas
+                    when (outcome) {
+                        is VoiceDuaRecognitionOutcome.Confident -> {
+                            showDuaVoiceMatchConfirmation(outcome.dua)
+                        }
+                        is VoiceDuaRecognitionOutcome.Ambiguous -> {
+                            if (outcome.candidates.size == 1) {
+                                showDuaVoiceMatchConfirmation(outcome.candidates.first())
+                            } else {
+                                duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.AmbiguousCandidates(outcome.candidates)
+                                promptPlayer.playPrompt(PROMPT_VOICE_CHOOSE_OPTION_DUA)
+                            }
+                        }
+                        is VoiceDuaRecognitionOutcome.NothingHeard -> {
+                            duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+                            promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND_DUA)
+                        }
+                    }
+                }
+            }.onFailure {
+                if (token == voiceSessionToken) {
+                    duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+                    promptPlayer.playPrompt(PROMPT_VOICE_NOT_FOUND_DUA)
+                }
+            }
+        }
+    }
+
+    private fun showDuaVoiceMatchConfirmation(dua: DuaInfo) {
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.ConfirmMatch(dua)
+        val spokenTitle = dua.persianTitle.substringBefore("(").trim()
+        promptPlayer.playDuaConfirmation(
+            duaId = dua.id,
+            persianTitle = spokenTitle,
+            arabicTitle = dua.arabicTitle
+        )
+    }
+
+    fun onStopDuaVoiceListening() {
+        voiceSessionToken++
+        voiceSessionJob?.cancel()
+        voiceSessionJob = null
+        voskRecognizer.stopListening()
+        promptPlayer.stop()
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+    }
+
+    fun onDismissDuaVoiceCandidates() {
+        promptPlayer.stop()
+        duaVoiceSearchUiStateFlow.value = DuaVoiceSearchUiState.Idle
+    }
+
+    private fun pausePlaybackForVoiceAction() {
+        if (uiState.value.isPlaying) {
+            saveCurrentPositionNow()
+            playerController.pause()
+        }
+        if (uiState.value.isDuaPlaying) {
+            saveCurrentDuaPositionNow()
+            playerController.pause()
+        }
     }
 
     fun onSelectSurahWithNameAnnouncement(surahId: Int) {
@@ -1344,7 +1500,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val speakingDuaSpeakerId: Int?,
         val showHomeGuideDialog: Boolean,
         val ttsUnavailablePrompt: Boolean,
-        val voiceSearchUiState: VoiceSearchUiState
+        val voiceSearchUiState: VoiceSearchUiState,
+        val duaVoiceSearchUiState: DuaVoiceSearchUiState
     )
 
     private data class PrefsSnapshot(
@@ -1387,6 +1544,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         const val PROMPT_VOICE_NOT_FOUND = "voice_not_found"
         const val PROMPT_VOICE_CHOOSE_OPTION = "voice_choose_option"
         const val PROMPT_MIC_PERMISSION_EXPLAIN = "mic_permission_explain"
+        const val PROMPT_VOICE_LISTEN_DUA = "voice_listen_dua"
+        const val PROMPT_VOICE_NOT_FOUND_DUA = "voice_not_found_dua"
+        const val PROMPT_VOICE_CHOOSE_OPTION_DUA = "voice_choose_option_dua"
+        const val PROMPT_MIC_PERMISSION_EXPLAIN_DUA = "mic_permission_explain_dua"
         const val PROMPT_NO_INTERNET = "no_internet"
 
         fun selectOfflineFallbackReciter(

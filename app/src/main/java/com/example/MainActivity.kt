@@ -3,21 +3,36 @@ package com.example
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -32,18 +48,23 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -89,6 +110,24 @@ class MainActivity : ComponentActivity() {
                 "LIGHT" -> false
                 else -> isSystemInDarkTheme()
             }
+            DisposableEffect(darkTheme) {
+                val barStyle = if (darkTheme) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        AndroidColor.TRANSPARENT,
+                        AndroidColor.argb(0x80, 0x1B, 0x1B, 0x1B)
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    window.isNavigationBarContrastEnforced = false
+                }
+                onDispose {}
+            }
             TartilTheme(darkTheme = darkTheme) {
                 TartilAccessibleApp(
                     state = state,
@@ -109,13 +148,6 @@ private fun TartilAccessibleApp(
     var surahListReturnTarget by rememberSaveable { mutableStateOf(AppDestination.HOME) }
     var duaListReturnTarget by rememberSaveable { mutableStateOf(AppDestination.HOME) }
 
-    LaunchedEffect(viewModel) {
-        viewModel.voiceAutoOpenSurahEvents.collect { surahId ->
-            viewModel.onSelectSurahWithNameAnnouncement(surahId)
-            currentScreen = AppDestination.READING
-        }
-    }
-
     if (currentScreen != AppDestination.HOME) {
         BackHandler {
             currentScreen = when (currentScreen) {
@@ -130,63 +162,108 @@ private fun TartilAccessibleApp(
         }
     }
 
+    val bottomSystemInsets = WindowInsets.navigationBars
+        .union(WindowInsets.tappableElement)
+        .union(WindowInsets.systemBars)
+        .union(WindowInsets.displayCutout)
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+
     Scaffold(
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets.safeDrawing
+            .union(WindowInsets.navigationBars)
+            .union(WindowInsets.tappableElement),
         bottomBar = {
             if (currentScreen == AppDestination.HOME) {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 3.dp
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp
                 ) {
-                    val itemColors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    NavigationBarItem(
-                        selected = activeHomeTab == HomeTab.QURAN,
-                        onClick = { activeHomeTab = HomeTab.QURAN },
-                        modifier = Modifier
-                            .heightIn(min = 64.dp)
-                            .testTag("bottom_tab_quran"),
-                        colors = itemColors,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                contentDescription = null
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = dividerColor
+                        )
+                        NavigationBar(
+                            modifier = Modifier
+                                .windowInsetsPadding(
+                                    bottomSystemInsets.only(WindowInsetsSides.Horizontal)
+                                )
+                                .padding(top = 2.dp, bottom = 6.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            val itemColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.quran_tab_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                            NavigationBarItem(
+                                selected = activeHomeTab == HomeTab.QURAN,
+                                onClick = { activeHomeTab = HomeTab.QURAN },
+                                modifier = Modifier
+                                    .heightIn(min = 64.dp)
+                                    .testTag("bottom_tab_quran"),
+                                colors = itemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.quran_tab_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                            NavigationBarItem(
+                                selected = activeHomeTab == HomeTab.DUA,
+                                onClick = { activeHomeTab = HomeTab.DUA },
+                                modifier = Modifier
+                                    .heightIn(min = 64.dp)
+                                    .testTag("bottom_tab_dua"),
+                                colors = itemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoStories,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.dua_tab_title),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             )
                         }
-                    )
-                    NavigationBarItem(
-                        selected = activeHomeTab == HomeTab.DUA,
-                        onClick = { activeHomeTab = HomeTab.DUA },
-                        modifier = Modifier
-                            .heightIn(min = 64.dp)
-                            .testTag("bottom_tab_dua"),
-                        colors = itemColors,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoStories,
-                                contentDescription = null
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = stringResource(R.string.dua_tab_title),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .drawBehind {
+                                    if (size.height > 0f) {
+                                        drawLine(
+                                            color = dividerColor,
+                                            start = Offset(0f, 0f),
+                                            end = Offset(size.width, 0f),
+                                            strokeWidth = 1.dp.toPx()
+                                        )
+                                    }
+                                }
+                                .windowInsetsBottomHeight(bottomSystemInsets)
+                        )
+                    }
                 }
             }
         }
@@ -195,6 +272,7 @@ private fun TartilAccessibleApp(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
         ) {
             when (currentScreen) {
                 AppDestination.HOME -> {
@@ -310,17 +388,27 @@ private fun TartilAccessibleApp(
                         speakingDuaId = state.speakingDuaId,
                         downloadedDuaIds = state.downloadedDuaIds,
                         downloadingDuaProgressById = state.downloadingDuaProgressById,
+                        duaVoiceSearchUiState = state.duaVoiceSearchUiState,
                         onNavigateHome = {
+                            viewModel.onStopDuaVoiceListening()
                             activeHomeTab = HomeTab.DUA
                             currentScreen = AppDestination.HOME
                         },
                         onSelectDua = { duaId ->
+                            viewModel.onDismissDuaVoiceCandidates()
                             viewModel.onSelectDua(duaId, autoPlay = true)
                             currentScreen = AppDestination.DUA_READING
                         },
                         onPlayDuaName = viewModel::onPlayDuaName,
                         onDownloadDua = viewModel::onDownloadDua,
-                        onCancelDuaDownload = viewModel::onCancelDuaDownload
+                        onCancelDuaDownload = viewModel::onCancelDuaDownload,
+                        onVoiceSearchClicked = viewModel::onDuaVoiceSearchButtonClicked,
+                        onConfirmMicPermissionExplanation = viewModel::onConfirmDuaMicPermissionExplanation,
+                        onCancelMicPermissionExplanation = viewModel::onCancelDuaMicPermissionExplanation,
+                        onMicPermissionResult = viewModel::onDuaMicPermissionResult,
+                        onStopVoiceListening = viewModel::onStopDuaVoiceListening,
+                        onRetryVoiceSearch = viewModel::beginOfflineDuaVoiceListening,
+                        onDismissVoiceCandidates = viewModel::onDismissDuaVoiceCandidates
                     )
                 }
 

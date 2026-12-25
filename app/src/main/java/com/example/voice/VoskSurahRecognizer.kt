@@ -3,6 +3,7 @@ package com.example.voice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.example.data.DuaInfo
 import com.example.data.SurahInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -177,6 +178,88 @@ class VoskSurahRecognizer(context: Context) {
         val started = service.startListening(listener, LISTEN_TIMEOUT_MS)
         if (!started) {
             deliver(VoiceRecognitionOutcome.NothingHeard)
+        }
+    }
+
+    suspend fun startListeningForDuas(
+        duas: List<DuaInfo>,
+        onOutcome: (VoiceDuaRecognitionOutcome) -> Unit
+    ) {
+        stopListening()
+        val model = ensureModelLoaded()
+        val grammarJson = VoiceDuaMatcher.buildVoskGrammarJson(duas)
+
+        val recognizer = withContext(Dispatchers.Default) {
+            Recognizer(model, SAMPLE_RATE_HZ, grammarJson).apply {
+                setMaxAlternatives(MAX_ALTERNATIVES)
+            }
+        }
+        val service = withContext(Dispatchers.Main) {
+            SpeechService(recognizer, SAMPLE_RATE_HZ)
+        }
+        activeRecognizer = recognizer
+        speechService = service
+
+        var delivered = false
+        var lastPartialOutcome: VoiceDuaRecognitionOutcome = VoiceDuaRecognitionOutcome.NothingHeard
+
+        fun deliver(outcome: VoiceDuaRecognitionOutcome) {
+            if (delivered) return
+            delivered = true
+            mainHandler.post {
+                stopListening()
+                onOutcome(outcome)
+            }
+        }
+
+        val listener = object : RecognitionListener {
+            override fun onPartialResult(hypothesis: String?) {
+                if (delivered || hypothesis.isNullOrBlank()) return
+                val partial = runCatching { json.decodeFromString<VoskPartialJson>(hypothesis).partial }
+                    .getOrDefault("")
+                    .trim()
+                if (partial.isNotEmpty() && partial != "[unk]" && partial != "unk") {
+                    VoiceDuaMatcher.findBestMatch(listOf(partial), duas)?.let { matched ->
+                        lastPartialOutcome = VoiceDuaRecognitionOutcome.Ambiguous(
+                            listOf(matched)
+                        )
+                    }
+                }
+            }
+
+            override fun onResult(hypothesis: String?) {
+                if (delivered || hypothesis.isNullOrBlank()) return
+                val outcome = VoiceDuaMatcher.evaluateVoskResult(hypothesis, duas)
+                if (outcome !is VoiceDuaRecognitionOutcome.NothingHeard) {
+                    deliver(outcome)
+                }
+            }
+
+            override fun onFinalResult(hypothesis: String?) {
+                if (delivered) return
+                val evaluated = if (!hypothesis.isNullOrBlank()) {
+                    VoiceDuaMatcher.evaluateVoskResult(hypothesis, duas)
+                } else {
+                    VoiceDuaRecognitionOutcome.NothingHeard
+                }
+                deliver(
+                    if (evaluated !is VoiceDuaRecognitionOutcome.NothingHeard) evaluated
+                    else lastPartialOutcome
+                )
+            }
+
+            override fun onError(exception: Exception?) {
+                deliver(VoiceDuaRecognitionOutcome.NothingHeard)
+            }
+
+            override fun onTimeout() {
+                deliver(lastPartialOutcome)
+            }
+        }
+
+        val started = service.startListening(listener, LISTEN_TIMEOUT_MS)
+        if (!started) {
+            deliver(VoiceDuaRecognitionOutcome.NothingHeard)
         }
     }
 

@@ -124,7 +124,8 @@ object VoiceSurahMatcher {
         val rawAlternatives = if (parsed.alternatives.isNotEmpty()) {
             parsed.alternatives
         } else if (parsed.text.isNotBlank()) {
-            listOf(VoskAlternativeJson(text = parsed.text, confidence = 1.0))
+            // Unscored text-only payload must never pass as high-confidence without confirmation.
+            listOf(VoskAlternativeJson(text = parsed.text, confidence = 0.0))
         } else {
             emptyList()
         }
@@ -137,8 +138,10 @@ object VoiceSurahMatcher {
             return VoiceRecognitionOutcome.NothingHeard
         }
 
-        val topRawText = cleanVoskText(rawAlternatives.firstOrNull()?.text.orEmpty())
-        val topWasUnknown = topRawText.isEmpty() || topRawText == "[unk]" || topRawText == "unk"
+        val topRawOriginal = rawAlternatives.firstOrNull()?.text.orEmpty()
+        val topRawText = cleanVoskText(topRawOriginal)
+        val topContainsUnk = Regex("\\[?unk]?").containsMatchIn(topRawOriginal.lowercase())
+        val topWasUnknown = topRawText.isEmpty() || topContainsUnk
 
         // Deduplicate matched Surahs keeping highest score and whether it was an exact match
         data class ScoredMatch(val surah: SurahInfo, val score: Double, val isExact: Boolean)
@@ -164,15 +167,19 @@ object VoiceSurahMatcher {
         val top = ranked.first()
         val second = ranked.getOrNull(1)
 
-        val isConfident = if (topWasUnknown || !top.isExact) {
+        val isConfident = if (topWasUnknown || !top.isExact || top.score <= 0.0) {
             false
         } else if (second == null) {
-            // Single clear Surah in grammar alternatives (and if normalized [0..1] scale, require decent score)
-            top.score > 1.05 || top.score >= 0.55 || top.score == 0.0
+            // Single grammar match: require strong score on either normalized [0..1] or Vosk raw scale
+            if (top.score <= 1.05) {
+                top.score >= 0.72
+            } else {
+                top.score >= 120.0
+            }
         } else if (top.score <= 1.05 && second.score <= 1.05) {
-            top.score >= 0.60 && (top.score - second.score) >= 0.15
+            top.score >= 0.72 && (top.score - second.score) >= 0.20
         } else {
-            top.score > 0.0 && ((top.score - second.score) / top.score) >= 0.12
+            top.score >= 120.0 && ((top.score - second.score) / top.score) >= 0.20
         }
 
         if (isConfident) {
@@ -181,7 +188,7 @@ object VoiceSurahMatcher {
 
         val candidates = ranked.map { it.surah }.take(3).toMutableList()
         if (candidates.size < 2) {
-            // Supplement with closest neighbors from top recognized text so user always sees 2-3 clear options
+            // Supplement with closest neighbors from top recognized text so user sees clear choices
             val fallbackNeighbors = findTopSimilarSurahs(
                 spokenText = meaningful.first().text,
                 surahs = surahs,
@@ -190,11 +197,7 @@ object VoiceSurahMatcher {
             )
             candidates.addAll(fallbackNeighbors)
         }
-        return if (candidates.size == 1) {
-            VoiceRecognitionOutcome.Confident(candidates.first())
-        } else {
-            VoiceRecognitionOutcome.Ambiguous(candidates.take(3))
-        }
+        return VoiceRecognitionOutcome.Ambiguous(candidates.take(3))
     }
 
     private fun cleanVoskText(raw: String): String {

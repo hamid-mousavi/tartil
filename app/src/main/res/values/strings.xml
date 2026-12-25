@@ -57,6 +57,8 @@
     <string name="open_tts_settings">باز کردن تنظیمات صدا</string>
     <string name="voice_preparing_model">در حال آماده‌سازی جست‌وجوی صوتی…</string>
     <string name="voice_candidates_title">کدام سوره را می‌خواهید؟</string>
+    <string name="voice_confirm_title">آیا منظور شما این سوره است؟</string>
+    <string name="voice_confirm_yes">بله، باز کن</string>
     <string name="voice_retry_button">دوباره بگویم</string>
     <string name="voice_stop_listening">توقف</string>
     <string name="mic_permission_title">اجازه میکروفون</string>
@@ -71,6 +73,10 @@
     <string name="open_dua_list_cd">باز کردن فهرست دعاها</string>
     <string name="prev_dua">دعای قبلی</string>
     <string name="next_dua">دعای بعدی</string>
+    <string name="voice_say_dua">نام دعا یا زیارت را بگویید</string>
+    <string name="voice_candidates_dua_title">کدام دعا را می‌خواهید؟</string>
+    <string name="voice_confirm_dua_title">آیا منظور شما این دعا است؟</string>
+    <string name="mic_permission_explain_dua">برای پیدا کردن دعا با صدای خودتان، در مرحله بعد اجازه میکروفون را تأیید کنید.</string>
     <string name="dua_phrase_synced_badge">فراز به فراز</string>
     <string name="dua_no_timing_notice">پخش کامل صوت همراه با متن فراز به فراز</string>
     <string name="dua_downloads_section_title">دانلود ادعیه</string>

@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Mic
@@ -115,6 +116,7 @@ fun SurahListScreen(
             when (voiceSearchUiState) {
                 is VoiceSearchUiState.Listening -> onStopVoiceListening()
                 is VoiceSearchUiState.MicPermissionExplanation -> onCancelMicPermissionExplanation()
+                is VoiceSearchUiState.ConfirmMatch -> onDismissVoiceCandidates()
                 is VoiceSearchUiState.AmbiguousCandidates -> onDismissVoiceCandidates()
                 is VoiceSearchUiState.Idle -> Unit
             }
@@ -354,6 +356,7 @@ fun SurahListScreen(
                         when (voiceSearchUiState) {
                             is VoiceSearchUiState.Listening -> onStopVoiceListening()
                             is VoiceSearchUiState.MicPermissionExplanation -> onCancelMicPermissionExplanation()
+                            is VoiceSearchUiState.ConfirmMatch -> onDismissVoiceCandidates()
                             is VoiceSearchUiState.AmbiguousCandidates -> onDismissVoiceCandidates()
                             is VoiceSearchUiState.Idle -> Unit
                         }
@@ -376,6 +379,19 @@ fun SurahListScreen(
                                 recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                             },
                             onCancel = onCancelMicPermissionExplanation
+                        )
+                    }
+
+                    is VoiceSearchUiState.ConfirmMatch -> {
+                        VoiceConfirmOverlayCard(
+                            surah = voiceSearchUiState.surah,
+                            speakingSurahId = speakingSurahId,
+                            speakerBg = speakerBg,
+                            speakerTint = speakerTint,
+                            onConfirm = onSelectSurah,
+                            onPlaySurahName = onPlaySurahName,
+                            onRetry = onRetryVoiceSearch,
+                            onDismiss = onDismissVoiceCandidates
                         )
                     }
 
@@ -788,6 +804,224 @@ private fun VoiceCandidatesOverlayCard(
                 Text(
                     text = stringResource(R.string.voice_retry_button),
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceConfirmOverlayCard(
+    surah: SurahInfo,
+    speakingSurahId: Int?,
+    speakerBg: androidx.compose.ui.graphics.Color,
+    speakerTint: androidx.compose.ui.graphics.Color,
+    onConfirm: (Int) -> Unit,
+    onPlaySurahName: (Int) -> Unit,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val shortName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
+    val isSpeakingThisSurah = speakingSurahId == surah.id
+
+    Surface(
+        modifier = Modifier
+            .widthIn(max = 480.dp)
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .testTag("voice_confirm_overlay"),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 8.dp,
+        shadowElevation = 12.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.voice_confirm_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .testTag("voice_confirm_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.close_label),
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = surah.id.toString(),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "سوره $shortName",
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${surah.verses.size} آیه",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onPlaySurahName(surah.id)
+                        },
+                        modifier = Modifier
+                            .size(56.dp)
+                            .testTag("voice_confirm_speak_button"),
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = if (isSpeakingThisSurah) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                speakerBg
+                            },
+                            contentColor = if (isSpeakingThisSurah) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                speakerTint
+                            }
+                        )
+                    ) {
+                        Icon(
+                            imageVector = if (isSpeakingThisSurah) {
+                                Icons.Rounded.Stop
+                            } else {
+                                Icons.AutoMirrored.Rounded.VolumeUp
+                            },
+                            contentDescription = if (isSpeakingThisSurah) {
+                                "توقف خواندن نام سوره $shortName"
+                            } else {
+                                "${stringResource(R.string.hear_surah_name_cd)} $shortName"
+                            },
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onConfirm(surah.id)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 68.dp)
+                    .semantics {
+                        contentDescription = "بله، باز کردن سوره $shortName"
+                    }
+                    .testTag("voice_confirm_yes_button"),
+                shape = MaterialTheme.shapes.large,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(28.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.voice_confirm_yes),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onRetry()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp)
+                    .semantics {
+                        contentDescription = "اشتباه بود، دوباره نام سوره را بگویم"
+                    }
+                    .testTag("voice_confirm_retry_button"),
+                shape = MaterialTheme.shapes.large,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = speakerBg.copy(alpha = 0.35f),
+                    contentColor = speakerTint
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.voice_retry_button),
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
             }

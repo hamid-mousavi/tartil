@@ -11,6 +11,8 @@ import com.example.data.TimingDocument
 import com.example.player.PromptAudioPlayer
 import com.example.repository.TimingRepository
 import com.example.viewmodel.QuranViewModel
+import com.example.voice.VoiceDuaMatcher
+import com.example.voice.VoiceDuaRecognitionOutcome
 import com.example.voice.VoiceRecognitionOutcome
 import com.example.voice.VoiceSurahMatcher
 import kotlinx.coroutines.runBlocking
@@ -244,9 +246,34 @@ class TimingAndAlignmentRobolectricTest {
         assertTrue(ambiguous is VoiceRecognitionOutcome.Ambiguous)
         assertEquals(listOf(113, 105), (ambiguous as VoiceRecognitionOutcome.Ambiguous).candidates.map { it.id })
 
+        // Low-confidence single match must never auto-become Confident
+        val lowScoreRawJson = """{"alternatives":[{"confidence":80.0,"text":"فلق"}]}"""
+        assertTrue(VoiceSurahMatcher.evaluateVoskResult(lowScoreRawJson, surahs) is VoiceRecognitionOutcome.Ambiguous)
+
+        val lowScoreNormJson = """{"alternatives":[{"confidence":0.45,"text":"فلق"}]}"""
+        assertTrue(VoiceSurahMatcher.evaluateVoskResult(lowScoreNormJson, surahs) is VoiceRecognitionOutcome.Ambiguous)
+
+        // Unscored text-only JSON must never auto-become Confident
+        val textOnlyJson = """{"text":"سوره یاسین"}"""
+        assertTrue(VoiceSurahMatcher.evaluateVoskResult(textOnlyJson, surahs) is VoiceRecognitionOutcome.Ambiguous)
+
+        // Mixed [unk] in top alternative must not be treated as Confident
+        val mixedUnkJson = """{"alternatives":[{"confidence":190.0,"text":"[unk] یاسین"}]}"""
+        assertTrue(VoiceSurahMatcher.evaluateVoskResult(mixedUnkJson, surahs) is VoiceRecognitionOutcome.Ambiguous)
+
+        // Moderate gap below 20% between two distinct Surahs stays Ambiguous
+        val moderateGapJson = """{"alternatives":[{"confidence":170.0,"text":"نور"},{"confidence":145.0,"text":"طور"}]}"""
+        assertTrue(VoiceSurahMatcher.evaluateVoskResult(moderateGapJson, surahs) is VoiceRecognitionOutcome.Ambiguous)
+
         val unkJson = """{"alternatives":[{"confidence":80.0,"text":"[unk]"}]}"""
         assertEquals(VoiceRecognitionOutcome.NothingHeard, VoiceSurahMatcher.evaluateVoskResult(unkJson, surahs))
         assertEquals(VoiceRecognitionOutcome.NothingHeard, VoiceRecognitionOutcome.NothingHeard)
+
+        val player = PromptAudioPlayer(context)
+        player.playSurahConfirmation(surahId = 36, persianShortName = "یس", arabicName = "يس")
+        player.stop()
+        assertNull(player.activeSurahSpeakerId.value)
+        player.release()
 
         val modelAssets = context.assets.list("model-fa")?.toSet().orEmpty()
         assertTrue("uuid" in modelAssets)
@@ -434,6 +461,73 @@ class TimingAndAlignmentRobolectricTest {
         player.stop()
         assertNull(player.activePromptKey.value)
         assertNull(player.activeDhikrSpeakerId.value)
+        player.release()
+    }
+
+    @Test
+    fun duaVoiceMatcherFiltersOovAppliesStrictConfidenceAndConfirmationPromptWorks() {
+        val duas = runBlocking { DuaCatalog.ensureLoaded(context) }
+        assertTrue(duas.size >= 16)
+        val phrases = VoiceDuaMatcher.buildVoskGrammarPhrases(duas)
+        assertEquals("[unk]", phrases.last())
+        assertTrue(phrases.contains("زیارت عاشورا"))
+        assertTrue(phrases.contains("عاشورا"))
+        assertTrue(phrases.contains("دعای کمیل"))
+        assertTrue(phrases.contains("کمیل"))
+        assertTrue(phrases.contains("حدیث کسا"))
+        assertTrue(phrases.contains("دعای جوشن کبیر"))
+        assertTrue(phrases.contains("دعای فرج"))
+        assertTrue(phrases.none { it.contains("اسالک") })
+
+        val highScore = """
+            {"alternatives":[{"confidence":195.0,"text":"کمیل"},{"confidence":40.0,"text":"توسل"}]}
+        """.trimIndent()
+        val confidentOutcome = VoiceDuaMatcher.evaluateVoskResult(highScore, duas)
+        assertTrue(confidentOutcome is VoiceDuaRecognitionOutcome.Confident)
+        assertEquals("kumayl", (confidentOutcome as VoiceDuaRecognitionOutcome.Confident).dua.key)
+
+        val closeScores = """
+            {"alternatives":[{"confidence":140.0,"text":"عاشورا"},{"confidence":132.0,"text":"وارث"}]}
+        """.trimIndent()
+        val closeOutcome = VoiceDuaMatcher.evaluateVoskResult(closeScores, duas)
+        assertTrue(closeOutcome is VoiceDuaRecognitionOutcome.Ambiguous)
+        assertTrue((closeOutcome as VoiceDuaRecognitionOutcome.Ambiguous).candidates.size >= 2)
+
+        val lowRawScore = """
+            {"alternatives":[{"confidence":80.0,"text":"کمیل"}]}
+        """.trimIndent()
+        assertTrue(VoiceDuaMatcher.evaluateVoskResult(lowRawScore, duas) is VoiceDuaRecognitionOutcome.Ambiguous)
+
+        val lowNormalized = """
+            {"alternatives":[{"confidence":0.45,"text":"ندبه"}]}
+        """.trimIndent()
+        assertTrue(VoiceDuaMatcher.evaluateVoskResult(lowNormalized, duas) is VoiceDuaRecognitionOutcome.Ambiguous)
+
+        val textOnly = """{"text":"دعای فرج"}"""
+        assertTrue(VoiceDuaMatcher.evaluateVoskResult(textOnly, duas) is VoiceDuaRecognitionOutcome.Ambiguous)
+
+        val mixedUnk = """
+            {"alternatives":[{"confidence":200.0,"text":"[unk] کمیل"}]}
+        """.trimIndent()
+        assertTrue(VoiceDuaMatcher.evaluateVoskResult(mixedUnk, duas) is VoiceDuaRecognitionOutcome.Ambiguous)
+
+        val onlyUnk = """{"text":"[unk]"}"""
+        assertTrue(VoiceDuaMatcher.evaluateVoskResult(onlyUnk, duas) is VoiceDuaRecognitionOutcome.NothingHeard)
+
+        val kumayl = duas.first { it.key == "kumayl" }
+        val player = PromptAudioPlayer(context)
+        player.playPrompt(QuranViewModel.PROMPT_VOICE_LISTEN_DUA)
+        player.playPrompt(QuranViewModel.PROMPT_VOICE_NOT_FOUND_DUA)
+        player.playPrompt(QuranViewModel.PROMPT_VOICE_CHOOSE_OPTION_DUA)
+        player.playPrompt(QuranViewModel.PROMPT_MIC_PERMISSION_EXPLAIN_DUA)
+        player.playDuaConfirmation(
+            duaId = kumayl.id,
+            persianTitle = kumayl.persianTitle,
+            arabicTitle = kumayl.arabicTitle
+        )
+        player.stop()
+        assertNull(player.activePromptKey.value)
+        assertNull(player.activeDuaSpeakerId.value)
         player.release()
     }
 }

@@ -224,6 +224,54 @@ class PromptAudioPlayer(context: Context) {
         }
     }
 
+    fun playDuaConfirmation(
+        duaId: Int,
+        persianTitle: String,
+        arabicTitle: String,
+        onComplete: (() -> Unit)? = null
+    ) {
+        val padded = duaId.toString().padStart(2, '0')
+        val fileName = findMatchingAsset(duaNameAssetSet, padded)
+        if (fileName != null) {
+            playAsset(
+                assetPath = "dua_names/$fileName",
+                promptKey = null,
+                surahId = null,
+                duaId = duaId,
+                onComplete = onComplete
+            )
+            return
+        }
+
+        runWithTts {
+            val spokePersian = speakText(
+                text = "آیا منظور شما $persianTitle است؟",
+                preferredLocales = PERSIAN_LOCALES,
+                promptKey = null,
+                surahId = null,
+                duaId = duaId,
+                onComplete = onComplete
+            )
+            if (spokePersian) return@runWithTts
+
+            val spokeArabic = if (arabicTitle.isNotBlank()) {
+                speakText(
+                    text = arabicTitle,
+                    preferredLocales = ARABIC_LOCALES,
+                    promptKey = null,
+                    surahId = null,
+                    duaId = duaId,
+                    onComplete = onComplete
+                )
+            } else {
+                false
+            }
+            if (!spokeArabic) {
+                onComplete?.let { cb -> mainHandler.post { cb() } }
+            }
+        }
+    }
+
     fun playDhikr(
         dhikrId: String,
         spokenPersianText: String,
@@ -324,6 +372,47 @@ class PromptAudioPlayer(context: Context) {
                 if (allowToggleStop) {
                     _ttsUnavailablePrompt.value = true
                 }
+                onComplete?.let { cb -> mainHandler.post { cb() } }
+            }
+        }
+    }
+
+    fun playSurahConfirmation(
+        surahId: Int,
+        persianShortName: String,
+        arabicName: String,
+        onComplete: (() -> Unit)? = null
+    ) {
+        val padded = surahId.toString().padStart(3, '0')
+        val fileName = findMatchingAsset(surahNameAssetSet, padded)
+        if (fileName != null) {
+            playAsset(
+                assetPath = "surah_names/$fileName",
+                promptKey = null,
+                surahId = surahId,
+                onComplete = onComplete
+            )
+            return
+        }
+
+        runWithTts {
+            val spokePersian = speakText(
+                text = "آیا منظور شما سوره $persianShortName است؟",
+                preferredLocales = PERSIAN_LOCALES,
+                promptKey = null,
+                surahId = surahId,
+                onComplete = onComplete
+            )
+            if (spokePersian) return@runWithTts
+
+            val spokeArabic = speakText(
+                text = "سورة $arabicName",
+                preferredLocales = ARABIC_LOCALES,
+                promptKey = null,
+                surahId = surahId,
+                onComplete = onComplete
+            )
+            if (!spokeArabic) {
                 onComplete?.let { cb -> mainHandler.post { cb() } }
             }
         }
@@ -544,6 +633,10 @@ class PromptAudioPlayer(context: Context) {
             "voice_not_found" to "چیزی شنیده نشد، دوباره بگویید",
             "voice_choose_option" to "کدام سوره را می‌خواهید؟ یکی را انتخاب کنید",
             "mic_permission_explain" to "برای پیدا کردن سوره با صدا، اجازه میکروفون را تأیید کنید",
+            "voice_listen_dua" to "نام دعا یا زیارت را بگویید",
+            "voice_not_found_dua" to "چیزی شنیده نشد، نام دعا را دوباره بگویید",
+            "voice_choose_option_dua" to "کدام دعا را می‌خواهید؟ یکی را انتخاب کنید",
+            "mic_permission_explain_dua" to "برای پیدا کردن دعا با صدا، اجازه میکروفون را تأیید کنید",
             "no_internet" to "اینترنت وصل نیست",
             "auto_next_on" to "ادامه خودکار به سوره بعدی روشن شد",
             "auto_next_off" to "ادامه خودکار خاموش شد",
