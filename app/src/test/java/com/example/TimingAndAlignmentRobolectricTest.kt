@@ -8,8 +8,12 @@ import com.example.data.QuranTextCatalog
 import com.example.data.QuranVerse
 import com.example.data.ReciterCatalog
 import com.example.data.TimingDocument
+import com.example.data.UserAccessibilityPrefs
 import com.example.player.PromptAudioPlayer
 import com.example.repository.TimingRepository
+import com.example.ui.components.buildContinuousQuranChunks
+import com.example.ui.components.computeContinuousScrollTarget
+import com.example.ui.components.computeJustifiedGapPx
 import com.example.viewmodel.QuranViewModel
 import com.example.voice.VoiceDuaMatcher
 import com.example.voice.VoiceDuaRecognitionOutcome
@@ -528,6 +532,135 @@ class TimingAndAlignmentRobolectricTest {
         player.stop()
         assertNull(player.activePromptKey.value)
         assertNull(player.activeDuaSpeakerId.value)
+        player.release()
+    }
+
+    @Test
+    fun continuousQuranChunksPreserveAllVersesAndFastModePromptsWork() {
+        val defaultPrefs = UserAccessibilityPrefs()
+        assertEquals(false, defaultPrefs.isContinuousQuranMode)
+        assertEquals(1.25f, QuranViewModel.FAST_PLAYBACK_SPEED, 0.001f)
+
+        val verses = (1..25).map { num ->
+            val words = List(if (num == 12) 110 else 10) { idx -> "کلمة_${num}_$idx" }
+            QuranVerse(
+                verseNumber = num,
+                arabicText = words.joinToString(" ")
+            )
+        }
+        val chunks = buildContinuousQuranChunks(verses, targetWordsPerChunk = 90)
+        assertTrue(chunks.size >= 3)
+        val flattened = chunks.flatMap { it.verses }.map { it.verseNumber }
+        assertEquals((1..25).toList(), flattened)
+        chunks.forEachIndexed { idx, chunk ->
+            assertEquals(idx, chunk.chunkIndex)
+            assertTrue(chunk.verses.isNotEmpty())
+        }
+        // Long single verse (110 words) stays intact in its own chunk
+        val longChunk = chunks.first { c -> c.verses.any { it.verseNumber == 12 } }
+        assertEquals(1, longChunk.verses.size)
+
+        // Justified gap calculation:
+        // Last line stays at base gap
+        assertEquals(4f, computeJustifiedGapPx(5, 300, 360, baseGapPx = 4, maxExtraGapPerSpacePx = 10, isLastLine = true), 0.01f)
+        // Very sparse 2-item line stays at base gap
+        assertEquals(4f, computeJustifiedGapPx(2, 200, 360, baseGapPx = 4, maxExtraGapPerSpacePx = 10, isLastLine = false), 0.01f)
+        // Normal full line distributes leftover evenly (24px across 4 gaps = +6px each -> 10px)
+        assertEquals(10f, computeJustifiedGapPx(5, 320, 360, baseGapPx = 4, maxExtraGapPerSpacePx = 10, isLastLine = false), 0.01f)
+        // Sparse 3-item line caps extra gap at maxExtraGapPerSpacePx (4 + 10 = 14px, never stretches huge rivers)
+        assertEquals(14f, computeJustifiedGapPx(3, 180, 360, baseGapPx = 4, maxExtraGapPerSpacePx = 10, isLastLine = false), 0.01f)
+
+        // Continuous auto-scroll calculation:
+        // Active line comfortably visible inside [0, 65%] -> no scroll
+        assertNull(
+            computeContinuousScrollTarget(
+                viewportStartOffset = 0,
+                viewportEndOffset = 640,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = 0,
+                targetTopInChunkPx = 180,
+                targetHeightPx = 80,
+                canScrollForward = true
+            )
+        )
+        // Active line crosses 65% of visible height (600 * 0.65 = 390): 340 + 80 = 420 -> scroll to 340 - 120 = 220
+        assertEquals(
+            220,
+            computeContinuousScrollTarget(
+                viewportStartOffset = 0,
+                viewportEndOffset = 640,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = 0,
+                targetTopInChunkPx = 340,
+                targetHeightPx = 80,
+                canScrollForward = true
+            )
+        )
+        // Active line scrolled above top edge -> scroll back up to anchor
+        assertEquals(
+            0,
+            computeContinuousScrollTarget(
+                viewportStartOffset = 0,
+                viewportEndOffset = 640,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = -400,
+                targetTopInChunkPx = 100,
+                targetHeightPx = 80,
+                canScrollForward = true
+            )
+        )
+        // Chunk off-screen -> scroll directly to desired offset inside chunk
+        assertEquals(
+            380,
+            computeContinuousScrollTarget(
+                viewportStartOffset = 0,
+                viewportEndOffset = 640,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = null,
+                targetTopInChunkPx = 500,
+                targetHeightPx = 80,
+                canScrollForward = true
+            )
+        )
+        // Cannot scroll forward further at end of list -> no redundant scroll
+        assertNull(
+            computeContinuousScrollTarget(
+                viewportStartOffset = 0,
+                viewportEndOffset = 640,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = 0,
+                targetTopInChunkPx = 340,
+                targetHeightPx = 80,
+                canScrollForward = false
+            )
+        )
+        // Word height/padding math works with negative viewportStartOffset (-beforeContentPadding)
+        assertEquals(
+            220,
+            computeContinuousScrollTarget(
+                viewportStartOffset = -20,
+                viewportEndOffset = 620,
+                beforeContentPadding = 20,
+                afterContentPadding = 20,
+                chunkItemOffset = 0,
+                targetTopInChunkPx = 340,
+                targetHeightPx = 80,
+                canScrollForward = true
+            )
+        )
+
+        val player = PromptAudioPlayer(context)
+        player.playPrompt(QuranViewModel.PROMPT_FAST_ON)
+        player.playPrompt(QuranViewModel.PROMPT_FAST_OFF)
+        player.playPrompt(QuranViewModel.PROMPT_CONTINUOUS_ON)
+        player.playPrompt(QuranViewModel.PROMPT_CONTINUOUS_OFF)
+        player.stop()
+        assertNull(player.activePromptKey.value)
         player.release()
     }
 }

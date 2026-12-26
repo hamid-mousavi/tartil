@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -106,6 +107,7 @@ fun DuaReadingScreen(
     onIncreaseFontSize: () -> Unit,
     onDecreaseFontSize: () -> Unit,
     onToggleSlowMode: () -> Unit,
+    onToggleFastMode: () -> Unit = {},
     onToggleRepeatPhrase: () -> Unit,
     onToggleAutoPlayNext: () -> Unit = {},
     onCycleSleepTimer: () -> Unit = {},
@@ -372,6 +374,7 @@ fun DuaReadingScreen(
             }
 
             val hasAnyPlaybackSettingActive = state.isSlowModeEnabled ||
+                state.isFastModeEnabled ||
                 (dua.hasPhraseTiming && state.isRepeatDuaPhraseEnabled) ||
                 state.isAutoPlayNextEnabled ||
                 state.sleepTimerRemainingMinutes != null
@@ -547,6 +550,7 @@ fun DuaReadingScreen(
     if (showPlaybackSheet) {
         DuaPlaybackSettingsSheet(
             isSlowModeEnabled = state.isSlowModeEnabled,
+            isFastModeEnabled = state.isFastModeEnabled,
             hasPhraseTiming = dua.hasPhraseTiming,
             isRepeatPhraseEnabled = state.isRepeatDuaPhraseEnabled,
             repeatedPhraseDisplayNumber = dua.phrases
@@ -555,6 +559,7 @@ fun DuaReadingScreen(
             isAutoPlayNextEnabled = state.isAutoPlayNextEnabled,
             sleepTimerRemainingMinutes = state.sleepTimerRemainingMinutes,
             onToggleSlowMode = onToggleSlowMode,
+            onToggleFastMode = onToggleFastMode,
             onToggleRepeatPhrase = onToggleRepeatPhrase,
             onToggleAutoPlayNext = onToggleAutoPlayNext,
             onCycleSleepTimer = onCycleSleepTimer,
@@ -670,12 +675,14 @@ private fun DuaPhraseBlock(
 @Composable
 private fun DuaPlaybackSettingsSheet(
     isSlowModeEnabled: Boolean,
+    isFastModeEnabled: Boolean,
     hasPhraseTiming: Boolean,
     isRepeatPhraseEnabled: Boolean,
     repeatedPhraseDisplayNumber: Int?,
     isAutoPlayNextEnabled: Boolean,
     sleepTimerRemainingMinutes: Int?,
     onToggleSlowMode: () -> Unit,
+    onToggleFastMode: () -> Unit,
     onToggleRepeatPhrase: () -> Unit,
     onToggleAutoPlayNext: () -> Unit,
     onCycleSleepTimer: () -> Unit,
@@ -762,6 +769,48 @@ private fun DuaPlaybackSettingsSheet(
                         )
                         Text(
                             text = stringResource(R.string.slow_mode_label),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleFastMode()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .testTag("dua_sheet_fast_mode_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (isFastModeEnabled) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (isFastModeEnabled) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.fast_mode_label),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )

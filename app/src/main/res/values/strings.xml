@@ -18,6 +18,7 @@
     <string name="playback_settings_cd">تنظیم پخش</string>
     <string name="playback_settings_title">تنظیم پخش</string>
     <string name="slow_mode_label">آهسته</string>
+    <string name="fast_mode_label">سریع</string>
     <string name="repeat_mode_label">تکرار</string>
     <string name="font_decrease_cd">کوچک‌تر کردن اندازه خط قرآن</string>
     <string name="font_increase_cd">بزرگ‌تر کردن اندازه خط قرآن</string>
@@ -92,6 +93,9 @@
     <string name="font_increase_short">بزرگ‌نمایی</string>
     <string name="font_decrease_short">کوچک‌نمایی</string>
     <string name="touch_lock_button_label">قفل لمس صفحه</string>
+    <string name="continuous_quran_label">نمایش پیوسته آیات</string>
+    <string name="continuous_quran_on_desc">پشت سر هم مثل قرآن</string>
+    <string name="continuous_quran_off_desc">نمایش کارتی آیه به آیه</string>
     <string name="daily_dhikr_title">ذکرهای روزانه و تسبیحات</string>
     <string name="daily_dhikr_today_label">ذکر امروز</string>
     <string name="daily_dhikr_reset">از نو</string>

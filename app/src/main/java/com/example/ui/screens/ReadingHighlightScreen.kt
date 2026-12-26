@@ -23,9 +23,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Bedtime
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -54,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -61,6 +66,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -85,6 +91,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.QuranVerse
+import com.example.ui.components.ContinuousQuranFlowBlock
+import com.example.ui.components.JustifiedQuranFlowLayout
+import com.example.ui.components.buildContinuousQuranChunks
+import com.example.ui.components.computeContinuousScrollTarget
 import com.example.ui.theme.ActiveWordPillBgDark
 import com.example.ui.theme.ActiveWordPillBgLight
 import com.example.ui.theme.ActiveWordPillTextDark
@@ -96,6 +106,14 @@ import com.example.ui.theme.ScheherazadeQuranFontFamily
 import com.example.ui.theme.WarmAmberContainer
 import com.example.viewmodel.QuranUiState
 import com.example.voice.VoiceSurahMatcher
+import kotlin.math.abs
+
+private data class ActiveContinuousLineAnchor(
+    val chunkIndex: Int,
+    val verseNumber: Int,
+    val topPx: Int,
+    val heightPx: Int
+)
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -111,6 +129,8 @@ fun ReadingHighlightScreen(
     onIncreaseFontSize: () -> Unit,
     onDecreaseFontSize: () -> Unit,
     onToggleSlowMode: () -> Unit,
+    onToggleFastMode: () -> Unit = {},
+    onToggleContinuousQuranMode: () -> Unit = {},
     onToggleRepeatVerse: () -> Unit,
     onToggleAutoPlayNext: () -> Unit = {},
     onCycleSleepTimer: () -> Unit = {},
@@ -122,6 +142,7 @@ fun ReadingHighlightScreen(
     val view = LocalView.current
     val surah = state.currentSurah
     val showBismillahBanner = surah.id != 1 && surah.id != 9
+    val isContinuousMode = state.isContinuousQuranMode
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val zoomBg = if (isDark) MaterialTheme.colorScheme.secondaryContainer else WarmAmberContainer
     val zoomTint = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else OnWarmAmberContainer
@@ -129,6 +150,19 @@ fun ReadingHighlightScreen(
     var showPlaybackSheet by rememberSaveable { mutableStateOf(false) }
     var showHeaderToolsSheet by rememberSaveable { mutableStateOf(false) }
     var isTouchLocked by rememberSaveable { mutableStateOf(false) }
+
+    val continuousChunks = remember(surah.id, surah.verses) {
+        buildContinuousQuranChunks(surah.verses)
+    }
+    val verseToChunkIndex = remember(continuousChunks) {
+        buildMap {
+            continuousChunks.forEach { chunk ->
+                chunk.verses.forEach { verse ->
+                    put(verse.verseNumber, chunk.chunkIndex)
+                }
+            }
+        }
+    }
 
     // Keep screen awake during active Quran recitation or buffering
     val keepAwake = state.isPlaying || state.isBuffering
@@ -139,11 +173,67 @@ fun ReadingHighlightScreen(
         }
     }
 
-    LaunchedEffect(surah.id, state.activeVerseNumber) {
+    var activeLineAnchor by remember(surah.id, isContinuousMode) {
+        mutableStateOf<ActiveContinuousLineAnchor?>(null)
+    }
+
+    LaunchedEffect(surah.id, state.activeVerseNumber, isContinuousMode) {
         val headerOffset = if (showBismillahBanner) 1 else 0
-        val targetIndex = (state.activeVerseNumber - 1 + headerOffset)
-            .coerceIn(0, (surah.verses.size - 1 + headerOffset).coerceAtLeast(0))
-        listState.animateScrollToItem(targetIndex)
+        if (!isContinuousMode) {
+            val targetIndex = (state.activeVerseNumber - 1 + headerOffset)
+                .coerceIn(0, (surah.verses.size - 1 + headerOffset).coerceAtLeast(0))
+            listState.animateScrollToItem(targetIndex)
+            return@LaunchedEffect
+        }
+
+        val chunkIdx = verseToChunkIndex[state.activeVerseNumber] ?: 0
+        val targetItemIndex = (chunkIdx + headerOffset)
+            .coerceIn(0, (continuousChunks.size - 1 + headerOffset).coerceAtLeast(0))
+        val layoutInfo = listState.layoutInfo
+        val chunkItemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItemIndex }
+        if (chunkItemInfo == null) {
+            val anchor = activeLineAnchor?.takeIf {
+                it.chunkIndex == chunkIdx && it.verseNumber == state.activeVerseNumber
+            }
+            val initialOffset = anchor?.let {
+                computeContinuousScrollTarget(
+                    viewportStartOffset = layoutInfo.viewportStartOffset,
+                    viewportEndOffset = layoutInfo.viewportEndOffset,
+                    beforeContentPadding = layoutInfo.beforeContentPadding,
+                    afterContentPadding = layoutInfo.afterContentPadding,
+                    chunkItemOffset = null,
+                    targetTopInChunkPx = it.topPx,
+                    targetHeightPx = it.heightPx,
+                    canScrollForward = listState.canScrollForward
+                )
+            } ?: 0
+            listState.animateScrollToItem(targetItemIndex, initialOffset)
+        }
+    }
+
+    LaunchedEffect(surah.id, state.activeVerseNumber, activeLineAnchor, isContinuousMode) {
+        if (!isContinuousMode) return@LaunchedEffect
+        val anchor = activeLineAnchor ?: return@LaunchedEffect
+        val chunkIdx = verseToChunkIndex[state.activeVerseNumber] ?: 0
+        if (anchor.chunkIndex != chunkIdx || anchor.verseNumber != state.activeVerseNumber) {
+            return@LaunchedEffect
+        }
+        val headerOffset = if (showBismillahBanner) 1 else 0
+        val targetItemIndex = (chunkIdx + headerOffset)
+            .coerceIn(0, (continuousChunks.size - 1 + headerOffset).coerceAtLeast(0))
+        val layoutInfo = listState.layoutInfo
+        val chunkItemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetItemIndex }
+        val targetOffset = computeContinuousScrollTarget(
+            viewportStartOffset = layoutInfo.viewportStartOffset,
+            viewportEndOffset = layoutInfo.viewportEndOffset,
+            beforeContentPadding = layoutInfo.beforeContentPadding,
+            afterContentPadding = layoutInfo.afterContentPadding,
+            chunkItemOffset = chunkItemInfo?.offset,
+            targetTopInChunkPx = anchor.topPx,
+            targetHeightPx = anchor.heightPx,
+            canScrollForward = listState.canScrollForward
+        ) ?: return@LaunchedEffect
+        listState.animateScrollToItem(targetItemIndex, targetOffset)
     }
 
     val shortSurahName = VoiceSurahMatcher.formatShortPersianName(surah.persianName)
@@ -154,10 +244,10 @@ fun ReadingHighlightScreen(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 760.dp)
+                .widthIn(max = 900.dp)
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isTouchLocked) {
                 Button(
@@ -168,6 +258,7 @@ fun ReadingHighlightScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
                         .heightIn(min = 56.dp)
                         .testTag("reading_touch_unlock_button"),
                     shape = MaterialTheme.shapes.large,
@@ -193,7 +284,9 @@ fun ReadingHighlightScreen(
 
             // Single-row Header: Home button + Surah name▾ dropdown trigger + Three-dot tools chip
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -291,37 +384,81 @@ fun ReadingHighlightScreen(
                 }
             }
 
-            // Framed Quran Text Surface
-            Surface(
+            // Borderless full-width Quran reading canvas
+            LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                contentPadding = if (isContinuousMode) {
+                    PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                } else {
+                    PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                },
+                verticalArrangement = Arrangement.spacedBy(if (isContinuousMode) 0.dp else 10.dp)
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    if (showBismillahBanner) {
-                        item(key = "bismillah_reading_header") {
-                            Text(
-                                text = stringResource(R.string.bismillah),
-                                fontFamily = ScheherazadeQuranFontFamily,
-                                fontSize = (state.arabicFontSizeSp + 1f).coerceAtLeast(26f).sp,
-                                lineHeight = (state.arabicFontSizeSp * 2.0f).sp,
-                                textAlign = TextAlign.Center,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                            )
-                        }
+                if (showBismillahBanner) {
+                    item(key = "bismillah_reading_header") {
+                        Text(
+                            text = stringResource(R.string.bismillah),
+                            fontFamily = ScheherazadeQuranFontFamily,
+                            fontSize = (state.arabicFontSizeSp + 1f).coerceAtLeast(26f).sp,
+                            lineHeight = (state.arabicFontSizeSp * 2.0f).sp,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 10.dp)
+                        )
                     }
+                }
 
+                if (isContinuousMode) {
+                    itemsIndexed(
+                        items = continuousChunks,
+                        key = { _, chunk -> "continuous_${surah.id}_${chunk.chunkIndex}" }
+                    ) { _, chunk ->
+                        ContinuousQuranFlowBlock(
+                            chunk = chunk,
+                            fontSizeSp = state.arabicFontSizeSp,
+                            activeVerseNumber = state.activeVerseNumber,
+                            isRepeatVerseEnabled = state.isRepeatVerseEnabled,
+                            repeatedVerseNumber = state.repeatedVerseNumber,
+                            isTouchLocked = isTouchLocked,
+                            activeWordStartIndex = state.activeWordStartIndex,
+                            activeWordEndIndex = state.activeWordEndIndex,
+                            onTapVerse = { verseNumber ->
+                                if (!isTouchLocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapVerse(verseNumber)
+                                }
+                            },
+                            onTapWord = { verseNumber, wordIndex ->
+                                if (!isTouchLocked) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onTapWord(verseNumber, wordIndex)
+                                }
+                            },
+                            onActivePositionChanged = { chunkIndex, verseNumber, topPx, heightPx ->
+                                val prev = activeLineAnchor
+                                if (
+                                    prev == null ||
+                                    prev.chunkIndex != chunkIndex ||
+                                    prev.verseNumber != verseNumber ||
+                                    abs(prev.topPx - topPx) > 8 ||
+                                    abs(prev.heightPx - heightPx) > 8
+                                ) {
+                                    activeLineAnchor = ActiveContinuousLineAnchor(
+                                        chunkIndex = chunkIndex,
+                                        verseNumber = verseNumber,
+                                        topPx = topPx,
+                                        heightPx = heightPx
+                                    )
+                                }
+                            }
+                        )
+                    }
+                } else {
                     itemsIndexed(
                         items = surah.verses,
                         key = { _, verse -> "${surah.id}_${verse.verseNumber}" }
@@ -356,13 +493,14 @@ fun ReadingHighlightScreen(
 
             // Bottom icon-only control row: Previous, Play/Pause (bigger center), Next, gap, Playback Settings
             val hasAnyPlaybackSettingActive = state.isSlowModeEnabled ||
+                state.isFastModeEnabled ||
                 state.isRepeatVerseEnabled ||
                 state.isAutoPlayNextEnabled ||
                 state.sleepTimerRemainingMinutes != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Playback cluster centered-right in RTL
@@ -520,10 +658,12 @@ fun ReadingHighlightScreen(
     if (showHeaderToolsSheet) {
         ReadingToolsSheet(
             arabicFontSizeSp = state.arabicFontSizeSp,
+            isContinuousQuranMode = isContinuousMode,
             zoomBg = zoomBg,
             zoomTint = zoomTint,
             onIncreaseFontSize = onIncreaseFontSize,
             onDecreaseFontSize = onDecreaseFontSize,
+            onToggleContinuousQuranMode = onToggleContinuousQuranMode,
             onLockTouch = {
                 isTouchLocked = true
                 showHeaderToolsSheet = false
@@ -536,11 +676,13 @@ fun ReadingHighlightScreen(
     if (showPlaybackSheet) {
         PlaybackSettingsSheet(
             isSlowModeEnabled = state.isSlowModeEnabled,
+            isFastModeEnabled = state.isFastModeEnabled,
             isRepeatVerseEnabled = state.isRepeatVerseEnabled,
             repeatedVerseNumber = state.repeatedVerseNumber,
             isAutoPlayNextEnabled = state.isAutoPlayNextEnabled,
             sleepTimerRemainingMinutes = state.sleepTimerRemainingMinutes,
             onToggleSlowMode = onToggleSlowMode,
+            onToggleFastMode = onToggleFastMode,
             onToggleRepeatVerse = onToggleRepeatVerse,
             onToggleAutoPlayNext = onToggleAutoPlayNext,
             onCycleSleepTimer = onCycleSleepTimer,
@@ -588,12 +730,13 @@ private fun VerseHighlightBlock(
             null
         }
     ) {
-        FlowRow(
+        JustifiedQuranFlowLayout(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.Start),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalSpacing = 4.dp,
+            maxExtraGapPerSpace = 10.dp,
+            verticalSpacing = 10.dp
         ) {
             verse.words.forEachIndexed { index, word ->
                 val isWordActive = index in activeWordStartIndex until activeWordEndIndex
@@ -630,7 +773,7 @@ private fun VerseHighlightBlock(
                         fontSize = (fontSizeSp + 2f).sp,
                         lineHeight = ((fontSizeSp + 2f) * 1.9f).sp,
                         color = if (isWordActive) pillText else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -645,9 +788,7 @@ private fun VerseHighlightBlock(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                modifier = Modifier
-                    .align(Alignment.CenterVertically)
-                    .padding(horizontal = 4.dp)
+                modifier = Modifier.padding(horizontal = 2.dp)
             )
         }
     }
@@ -657,11 +798,13 @@ private fun VerseHighlightBlock(
 @Composable
 private fun PlaybackSettingsSheet(
     isSlowModeEnabled: Boolean,
+    isFastModeEnabled: Boolean,
     isRepeatVerseEnabled: Boolean,
     repeatedVerseNumber: Int?,
     isAutoPlayNextEnabled: Boolean,
     sleepTimerRemainingMinutes: Int?,
     onToggleSlowMode: () -> Unit,
+    onToggleFastMode: () -> Unit,
     onToggleRepeatVerse: () -> Unit,
     onToggleAutoPlayNext: () -> Unit,
     onCycleSleepTimer: () -> Unit,
@@ -679,6 +822,7 @@ private fun PlaybackSettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -756,6 +900,56 @@ private fun PlaybackSettingsSheet(
                         )
                         Text(
                             text = stringResource(R.string.slow_mode_label),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Fast speed toggle button
+                Button(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onToggleFastMode()
+                    },
+                    modifier = Modifier
+                        .weight(1f, fill = true)
+                        .widthIn(min = 140.dp)
+                        .heightIn(min = 96.dp)
+                        .semantics {
+                            contentDescription = if (isFastModeEnabled) {
+                                "پخش سریع روشن است، برای خاموش کردن لمس کنید"
+                            } else {
+                                "پخش سریع خاموش است، برای روشن کردن لمس کنید"
+                            }
+                        }
+                        .testTag("sheet_fast_mode_button"),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = if (isFastModeEnabled) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    border = if (isFastModeEnabled) null else BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            modifier = Modifier.size(38.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.fast_mode_label),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -933,10 +1127,12 @@ private fun PlaybackSettingsSheet(
 @Composable
 private fun ReadingToolsSheet(
     arabicFontSizeSp: Float,
+    isContinuousQuranMode: Boolean,
     zoomBg: Color,
     zoomTint: Color,
     onIncreaseFontSize: () -> Unit,
     onDecreaseFontSize: () -> Unit,
+    onToggleContinuousQuranMode: () -> Unit,
     onLockTouch: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -952,6 +1148,7 @@ private fun ReadingToolsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -1055,6 +1252,81 @@ private fun ReadingToolsSheet(
                             textAlign = TextAlign.Center
                         )
                     }
+                }
+            }
+
+            Surface(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onToggleContinuousQuranMode()
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 76.dp)
+                    .semantics {
+                        contentDescription = if (isContinuousQuranMode) {
+                            "نمایش پیوسته آیات روشن است، برای بازگشت به نمایش کارتی لمس کنید"
+                        } else {
+                            "نمایش کارتی آیات فعال است، برای فعال کردن نمایش پیوسته مثل قرآن لمس کنید"
+                        }
+                    }
+                    .testTag("reading_continuous_mode_toggle"),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = if (isContinuousQuranMode) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = BorderStroke(
+                    width = 1.5.dp,
+                    color = if (isContinuousQuranMode) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant
+                    }
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                        contentDescription = null,
+                        tint = if (isContinuousQuranMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.continuous_quran_label),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isContinuousQuranMode) {
+                                stringResource(R.string.continuous_quran_on_desc)
+                            } else {
+                                stringResource(R.string.continuous_quran_off_desc)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isContinuousQuranMode,
+                        onCheckedChange = null
+                    )
                 }
             }
 

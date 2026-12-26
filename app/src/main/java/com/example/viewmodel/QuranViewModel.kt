@@ -90,6 +90,8 @@ data class QuranUiState(
     val arabicFontSizeSp: Float = 31f,
     val playbackSpeed: Float = 1.0f,
     val isSlowModeEnabled: Boolean = false,
+    val isFastModeEnabled: Boolean = false,
+    val isContinuousQuranMode: Boolean = false,
     val themeMode: String = "SYSTEM",
     val isRepeatVerseEnabled: Boolean = false,
     val repeatedVerseNumber: Int? = null,
@@ -452,6 +454,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             arabicFontSizeSp = prefs.accessPrefs.arabicFontSizeSp,
             playbackSpeed = prefs.accessPrefs.playbackSpeed,
             isSlowModeEnabled = prefs.accessPrefs.playbackSpeed < 0.9f,
+            isFastModeEnabled = prefs.accessPrefs.playbackSpeed > 1.1f,
+            isContinuousQuranMode = prefs.accessPrefs.isContinuousQuranMode,
             themeMode = prefs.accessPrefs.themeMode,
             isRepeatVerseEnabled = loopTargetVerse != null,
             repeatedVerseNumber = loopTargetVerse,
@@ -1164,6 +1168,20 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         promptPlayer.playPrompt(if (enableSlow) PROMPT_SLOW_ON else PROMPT_SLOW_OFF)
     }
 
+    fun onToggleFastMode() {
+        val enableFast = !uiState.value.isFastModeEnabled
+        val nextSpeed = if (enableFast) FAST_PLAYBACK_SPEED else NORMAL_PLAYBACK_SPEED
+        playerController.setPlaybackSpeed(nextSpeed)
+        viewModelScope.launch { resumeDataStore.savePlaybackSpeed(nextSpeed) }
+        promptPlayer.playPrompt(if (enableFast) PROMPT_FAST_ON else PROMPT_FAST_OFF)
+    }
+
+    fun onToggleContinuousQuranMode() {
+        val nextEnabled = !uiState.value.isContinuousQuranMode
+        viewModelScope.launch { resumeDataStore.saveContinuousQuranMode(nextEnabled) }
+        promptPlayer.playPrompt(if (nextEnabled) PROMPT_CONTINUOUS_ON else PROMPT_CONTINUOUS_OFF)
+    }
+
     fun onToggleRepeatVerse() {
         val currentTarget = repeatVerseTargetFlow.value
         val enableRepeat = currentTarget == null
@@ -1524,12 +1542,17 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val FAVORITE_SURAH_IDS = listOf(36, 55, 56, 67)
         const val SLOW_PLAYBACK_SPEED = 0.78f
         const val NORMAL_PLAYBACK_SPEED = 1.0f
+        const val FAST_PLAYBACK_SPEED = 1.25f
 
         const val PROMPT_GUIDE_HOME = "guide_home"
         const val PROMPT_GUIDE_DUA_HOME = "guide_dua_home"
         const val PROMPT_GUIDE_DHIKR = "guide_dhikr"
         const val PROMPT_SLOW_ON = "slow_on"
         const val PROMPT_SLOW_OFF = "slow_off"
+        const val PROMPT_FAST_ON = "fast_on"
+        const val PROMPT_FAST_OFF = "fast_off"
+        const val PROMPT_CONTINUOUS_ON = "continuous_quran_on"
+        const val PROMPT_CONTINUOUS_OFF = "continuous_quran_off"
         const val PROMPT_REPEAT_ON = "repeat_on"
         const val PROMPT_REPEAT_OFF = "repeat_off"
         const val PROMPT_AUTO_NEXT_ON = "auto_next_on"

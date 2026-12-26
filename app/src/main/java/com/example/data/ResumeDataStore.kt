@@ -20,7 +20,8 @@ data class UserAccessibilityPrefs(
     val playbackSpeed: Float = 1.0f,
     val themeMode: String = "SYSTEM", // SYSTEM, LIGHT, DARK
     val hasRequestedMicPermission: Boolean = false,
-    val autoPlayNextEnabled: Boolean = false
+    val autoPlayNextEnabled: Boolean = false,
+    val isContinuousQuranMode: Boolean = false
 )
 
 data class SavedDhikrState(
@@ -43,6 +44,7 @@ class ResumeDataStore(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HAS_REQUESTED_MIC_PERMISSION = booleanPreferencesKey("has_requested_mic_permission")
         val AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
+        val CONTINUOUS_QURAN_MODE = booleanPreferencesKey("continuous_quran_mode")
         val SELECTED_DHIKR_ID = stringPreferencesKey("selected_dhikr_id")
         val SELECTED_DHIKR_COUNT = intPreferencesKey("selected_dhikr_count")
     }
@@ -70,7 +72,8 @@ class ResumeDataStore(private val context: Context) {
             playbackSpeed = prefs[Keys.PLAYBACK_SPEED] ?: 1.0f,
             themeMode = prefs[Keys.THEME_MODE] ?: "SYSTEM",
             hasRequestedMicPermission = prefs[Keys.HAS_REQUESTED_MIC_PERMISSION] ?: false,
-            autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: false
+            autoPlayNextEnabled = prefs[Keys.AUTO_PLAY_NEXT] ?: false,
+            isContinuousQuranMode = prefs[Keys.CONTINUOUS_QURAN_MODE] ?: false
         )
     }
 
@@ -140,6 +143,12 @@ class ResumeDataStore(private val context: Context) {
     suspend fun saveAutoPlayNext(enabled: Boolean) {
         context.resumeDataStore.edit { prefs ->
             prefs[Keys.AUTO_PLAY_NEXT] = enabled
+        }
+    }
+
+    suspend fun saveContinuousQuranMode(enabled: Boolean) {
+        context.resumeDataStore.edit { prefs ->
+            prefs[Keys.CONTINUOUS_QURAN_MODE] = enabled
         }
     }
 
