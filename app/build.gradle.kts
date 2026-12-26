@@ -17,28 +17,43 @@ android {
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("${rootDir}/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
+
+    create("debugConfig") {
+        storeFile = file("${rootDir}/debug.keystore")
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
     }
 
-    buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
-        }
-        release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debugConfig")
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
-            )
-        }
+    create("release") {
+        storeFile = rootProject.file(
+            providers.gradleProperty("MYAPP_UPLOAD_STORE_FILE").get()
+        )
+
+        storePassword = providers.gradleProperty("MYAPP_UPLOAD_STORE_PASSWORD").get()
+        keyAlias = providers.gradleProperty("MYAPP_UPLOAD_KEY_ALIAS").get()
+        keyPassword = providers.gradleProperty("MYAPP_UPLOAD_KEY_PASSWORD").get()
     }
+}
+
+    buildTypes {
+
+    debug {
+        signingConfig = signingConfigs.getByName("debugConfig")
+    }
+
+    release {
+        isMinifyEnabled = true
+        isShrinkResources = true
+
+        signingConfig = signingConfigs.getByName("release")
+
+        proguardFiles(
+            getDefaultProguardFile("proguard-android-optimize.txt"),
+            "proguard-rules.pro"
+        )
+    }
+}
 
     androidResources {
         noCompress += listOf("opus", "mp3", "m4a", "ogg", "wav")
