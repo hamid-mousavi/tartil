@@ -32,7 +32,7 @@ import java.util.Calendar
 import java.util.zip.GZIPInputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class TimingAndAlignmentRobolectricTest {
 
     private lateinit var context: Context
