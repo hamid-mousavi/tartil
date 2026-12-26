@@ -9,6 +9,7 @@ app/src/main/assets/audio/
 # Release signing keys
 *.jks
 *.keystore
+tartil-release.base64
 
 # Local signing credentials
 keystore.properties

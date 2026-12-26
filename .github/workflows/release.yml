@@ -51,50 +51,47 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Run unit & alignment tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: Build release APK and AAB (R8 enabled)
-        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
-
-      - name: Re-sign APK & AAB with release keystore (if Secrets are configured)
+      - name: Decode release keystore from GitHub Secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Missing required GitHub Secrets. Please configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS (and optionally KEY_PASSWORD) in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > tartil-release.jks
+          if [ ! -s tartil-release.jks ]; then
+            echo "::error::Decoded tartil-release.jks is empty. Check KEYSTORE_BASE64 secret value."
+            exit 1
+          fi
+
+      - name: Run unit & alignment tests
+        env:
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE: tartil-release.jks
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build signed release APK and AAB (R8 enabled)
+        env:
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_FILE: tartil-release.jks
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_MYAPP_UPLOAD_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
+
+      - name: Collect release artifacts
         run: |
           mkdir -p release-artifacts
           cp app/build/outputs/apk/release/app-release.apk release-artifacts/tartil-release.apk
           cp app/build/outputs/bundle/release/app-release.aab release-artifacts/tartil-release.aab
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > release.keystore
-            BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-
-            # Re-sign APK with v1/v2/v3 signing
-            "$BUILD_TOOLS_DIR/apksigner" sign \
-              --ks release.keystore \
-              --ks-pass "pass:$KEYSTORE_PASSWORD" \
-              --ks-key-alias "$KEY_ALIAS" \
-              --key-pass "pass:${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
-              --out release-artifacts/tartil-release-signed.apk \
-              release-artifacts/tartil-release.apk
-            mv release-artifacts/tartil-release-signed.apk release-artifacts/tartil-release.apk
-
-            # Re-sign AAB with jarsigner (remove old META-INF signatures first)
-            zip -d release-artifacts/tartil-release.aab "META-INF/*.SF" "META-INF/*.RSA" "META-INF/*.DSA" || true
-            jarsigner -sigalg SHA256withRSA -digestalg SHA-256 \
-              -keystore release.keystore \
-              -storepass "$KEYSTORE_PASSWORD" \
-              -keypass "${KEY_PASSWORD:-$KEYSTORE_PASSWORD}" \
-              release-artifacts/tartil-release.aab "$KEY_ALIAS"
-
-            rm -f release.keystore
-            echo "Signed release APK and AAB with configured release keystore."
-          else
-            echo "Release keystore secrets not set; keeping default Gradle-signed artifacts."
-          fi
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f tartil-release.jks release.keystore
 
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
